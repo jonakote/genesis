@@ -1,10 +1,10 @@
 # Genesis — High-Level Plan v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** This is the first pass at scope.
-> Everything here is a proposal for discussion; expect it to change before
-> `design.md`/`architecture.md` are written. Follow-up documents (data model,
-> API contracts, archive format spec, UI wireframes) will land in `docs/` as
-> this gets refined.
+> Status: **Planning only — no code yet.** v0.1 drafted the concept; the
+> 5 initial open questions (§10) are now resolved — see the Decisions Log.
+> Next up is `02-architecture.md`. Expect further detail docs (data model,
+> adapter contract, archive format spec, UI wireframes) to land in `docs/`
+> as this gets refined.
 
 ## 1. What Genesis Is
 
@@ -265,25 +265,54 @@ By the point this roadmap is "done" (subject to revision as we build):
   v1 — that's a plausible v2+ idea (Paperclip has one), explicitly
   deferred.
 
-## 10. Open Questions for the Next Planning Pass
+## 10. Decisions Log
 
-1. **Hosting model:** self-hosted only (Paperclip's model), cloud SaaS, or
-   both from day one?
-2. **Primary stack:** no implementation decisions made yet — need a
-   follow-up doc comparing options for the engine (e.g. Python/FastAPI
-   given Hermes's own Python base vs. Node/TS given Paperclip's stack)
-   and the web UI framework.
-3. **Identity model:** single-user tool (like a personal Hermes instance)
-   vs. multi-user org from day one (like Paperclip) — affects the RBAC
-   design significantly and should be settled before `design.md`.
-4. **Relationship to Hermes itself:** does Genesis *embed* a Hermes
-   instance as its first/reference adapter (reusing its skills/memory/
-   cron/kanban machinery directly), or does it reimplement an
-   equivalent engine-side and treat Hermes as just one more adapter among
-   several? This materially changes v1 scope.
-5. **Naming:** "Genesis" is the project/repo name — do we want product
-   names for the engine vs. the web UI vs. the archive format now, or
-   defer that to closer to launch?
+Resolved in the first planning review (superseding the open questions
+that used to live here):
+
+1. **Hosting model: both self-hosted and hosted, from day one.** The
+   engine must be deployable as a single self-hosted instance (Paperclip/
+   Hermes-style, docker-compose or bare process) *and* as a multi-tenant
+   hosted service. Consequence: multi-tenancy isolation (per-org data
+   boundaries, resource/budget limits) is a day-one architectural
+   requirement, not a retrofit — this directly motivated decision #3.
+2. **Engine stack: Go.** Chosen over Python/FastAPI and Node/TS,
+   specifically for this workload: an orchestration engine spends most
+   of its time on concurrent I/O — many simultaneous worker sessions,
+   streaming responses, adapter calls to external agent runtimes/APIs —
+   which goroutines/channels handle with less friction than Rust's
+   ownership model and less overhead than Python's GIL-bound concurrency.
+   Mature ecosystem for exactly this shape of system (gRPC, Postgres
+   drivers/ORMs, durable-execution patterns). The web UI is TypeScript/
+   React regardless of backend language choice — that was never actually
+   in question.
+3. **Identity/org model: multi-org-capable data model from day one, but
+   single-org UI at first.** Every entity (worker, task, knowledge
+   record, archive) is scoped to an org ID from the first migration, even
+   though the v1 UI only ever shows you your own org. Avoids the
+   expensive later migration of bolting multi-tenancy onto a single-
+   tenant schema, and is required anyway by decision #1 (hosted mode
+   needs tenant isolation).
+4. **Relationship to Hermes: adapter-contract-first, Hermes as the
+   reference adapter implementation — not embedded, not reimplemented.**
+   The engine's task/worker/memory/skill schemas are designed to be
+   genuinely agent-agnostic with no Hermes-shaped assumptions baked in.
+   Hermes becomes the *first* adapter built against that neutral
+   contract — its sessions, skills, memory, cron, and kanban map onto the
+   engine's generic schemas through a translation layer, exactly as a
+   future Claude Code or Kiro Crew adapter would. This gets v1 moving by
+   leaning on Hermes's maturity, while using "does Hermes map cleanly
+   through the generic contract?" as the actual validation that the
+   contract is agent-agnostic rather than just claimed to be.
+5. **Naming: deferred.** "Genesis" stays the project/repo name. Product
+   names for the engine, web UI, and archive format are decided closer to
+   launch, not now.
+
+No open questions remain from this round. New ones (specific DB engine,
+specific frontend framework/meta-framework, deployment/orchestration
+tooling, exact adapter contract shape) will surface while writing
+`02-architecture.md` and are expected — they'll be logged there, not
+retrofitted into this document.
 
 ## 11. Suggested Next Documents (once this is reviewed)
 
