@@ -3,11 +3,10 @@
 > Status: **Planning only — no code yet.** Builds on `01-vision-and-
 > high-level-plan.md`'s Decisions Log (Go engine, independent native
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
-> multi-org schema from day one, self-host + hosted). Storage is now
-> resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a) —
-> reversed from an earlier Postgres lean after reading Hermes's actual
-> source. 2 of 4 remaining open questions (§9) resolved this pass; the
-> native-runtime-scope and backup-strategy questions are still open.
+> multi-org schema from day one, self-host + hosted). Storage is
+> resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
+> All 4 of §9's open questions are now resolved — v1 is **adapters-only**
+> (§5): no native agent runtime, no ACP server, until v2.
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
@@ -185,18 +184,18 @@ output where available. This is the most "write an adapter per tool"
 category, but also the simplest contract (start process, send text,
 read stream, know when it's idle/done).
 
-### 4.2 ACP adapters (bidirectional)
+### 4.2 ACP adapters (bidirectional in design; client-only for v1)
 The **Agent Client Protocol** is explicitly a first-class citizen, not
 bolted on:
-- **Genesis as ACP client:** drive an external ACP-compliant agent
+- **Genesis as ACP client (v1):** drive an external ACP-compliant agent
   (e.g. a Kiro Crew bot) as a worker — reuse an existing protocol
   instead of reverse-engineering each tool's private wire format.
-- **Genesis as ACP server:** optionally expose the native runtime (§5)
-  over ACP too, so any ACP-aware IDE/client (not just Genesis's own
-  web/mobile/desktop apps) can drive a Genesis-managed agent directly —
-  mirrors Kiro's own "IDE + CLI + web, one underlying agent" model, and
-  is what makes Genesis a plausible *backend* for other tools, not just
-  a consumer of them.
+- **Genesis as ACP server (v2+, blocked on §5):** expose the native
+  runtime over ACP too, so any ACP-aware IDE/client (not just Genesis's
+  own web/mobile/desktop apps) can drive a Genesis-managed agent
+  directly — mirrors Kiro's own "IDE + CLI + web, one underlying agent"
+  model. Not buildable in v1 since there's no native runtime yet to
+  expose (§5).
 
 ### 4.3 MCP (tools, not agents)
 MCP servers are how *workers* (native or adapter-backed) reach tools —
@@ -211,12 +210,21 @@ The "adapter" here is just the web/mobile/desktop client posting
 task-thread messages and marking tasks complete — no subprocess, no
 protocol, just the same task-graph API every other worker type uses.
 
-## 5. Native Agent Runtime
+## 5. Native Agent Runtime — deferred to v2
 
-The first-party worker type — Genesis's own agent loop, independent of
-Hermes, built to the same `WorkerAdapter` interface as everything else
-so it gets no special treatment in the task graph (per decision #4).
-Owns:
+**Decided: Option A, adapters-only for v1** (§9, now resolved). Genesis
+v1 ships with zero native agent — every worker in v1 is an adapter
+(§4): Claude Code, Codex, a Kiro Crew bot, a human. v1's job is to
+prove the org chart, task graph, model-provider registry, archive
+format, and all three UI surfaces actually work end to end, using
+agents that already exist, before spending the largest single chunk of
+engineering effort in the whole project on building Genesis's own agent
+loop.
+
+What this still is, for when v2 picks it up — the first-party worker
+type, independent of Hermes, built to the same `WorkerAdapter`
+interface as everything else so it gets no special treatment in the
+task graph (per decision #4):
 
 - Tool-calling loop against any model resolved through §3's provider
   registry.
@@ -225,11 +233,13 @@ Owns:
 - Session semantics: branch, resume, handoff — same vocabulary as
   Hermes sessions, reimplemented natively against Genesis's own store.
 
-This is the single largest net-new engineering surface in the whole
-project — everything else in §4 is "write a connector," this is "write
-an agent." Flagged here as the thing `03-data-model.md` and a dedicated
-`0X-native-runtime.md` need to go deep on next, not hand-waved further
-in this architecture pass.
+Consequence for §4.2: Genesis **cannot be an ACP server** in v1 either
+(bullet 2 there) — exposing the native runtime over ACP has nothing to
+expose until there's a native runtime. v1's ACP work is client-only:
+driving external ACP agents as workers.
+
+`03-data-model.md` and a dedicated `0X-native-runtime.md` pick this up
+when v2 scope starts, not before.
 
 ## 6. Archive Service (`.gnx`)
 
@@ -283,10 +293,10 @@ unresolved for the user to supply.
    example, and `ironpark/acp-go` covers v1 stable plus the v2 draft
    with HTTP/WebSocket remote transports. Building on `coder/acp-go-sdk`
    as the base.
-3. How much of the native runtime (§5) ships in v1 vs. "adapters only,
-   bring your own agent for now" — this is a scope-vs-ambition call the
-   user should make explicitly rather than have it default from
-   engineering convenience.
+3. How much of the native runtime (§5) ships in v1 — **resolved: Option
+   A, adapters-only.** v1 has zero native agent; every worker is an
+   adapter (Claude Code, Codex, Kiro Crew, human). The native runtime
+   and ACP-server exposure are both deferred to v2.
 4. Realtime transport choice — **resolved**: SSE for server→client
    streaming (session tokens, task-graph updates, conductor progress),
    plain HTTP POST for client→server actions (approve, send, cancel).
@@ -297,12 +307,14 @@ unresolved for the user to supply.
 
 ## 10. Suggested Next Documents
 
-- `03-data-model.md` — full schema, migrations strategy, the
-  `WorkerAdapter` Go interface in full.
-- `04-native-runtime.md` — the native agent runtime's own design, given
-  §5 flagged it as the biggest net-new surface.
+- `03-data-model.md` — full schema for the files+SQLite hybrid,
+  migrations strategy for the SQLite half, the `WorkerAdapter` Go
+  interface in full (adapters only — no native-runtime concerns yet).
 - `05-archive-format-spec.md` — full `.gnx` spec.
 - `06-ui-ux-web.md` — React information architecture.
 - `07-ui-ux-flutter.md` — shared Flutter app structure for mobile +
   desktop, adaptive layout strategy.
-- `08-roadmap.md` — phased milestones.
+- `08-roadmap.md` — phased milestones; this is where v1's adapters-only
+  scope and v2's native-runtime scope get laid out as actual phases.
+- `04-native-runtime.md` — deliberately out of the v1 sequence; revisit
+  when v2 scoping starts (§5).
