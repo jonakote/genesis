@@ -3,9 +3,11 @@
 > Status: **Planning only — no code yet.** Builds on `01-vision-and-
 > high-level-plan.md`'s Decisions Log (Go engine, independent native
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
-> multi-org schema from day one, self-host + hosted). This doc works out
-> the concrete shape: packages, data model sketch, the model-provider
-> registry, and the adapter/CLI/ACP contract.
+> multi-org schema from day one, self-host + hosted). Storage is now
+> resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a) —
+> reversed from an earlier Postgres lean after reading Hermes's actual
+> source. 2 of 4 remaining open questions (§9) resolved this pass; the
+> native-runtime-scope and backup-strategy questions are still open.
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
@@ -36,43 +38,87 @@ genesis/
 │   ├── scheduler/            # cron-equivalent + hooks (event triggers)
 │   ├── archive/              # .gnx export/import — §6
 │   ├── api/                  # REST/GraphQL handlers + realtime (WS/SSE)
-│   └── store/                # Postgres/SQLite persistence, migrations
+│   └── store/                # the hybrid storage layer — §1a
 ├── web/                      # React app (separate module/build, v1)
 └── app/                      # Flutter app — mobile + desktop targets (v2/v3)
 ```
 
-Open design question to settle before writing code: **Postgres-only vs.
-Postgres-for-hosted + SQLite-for-self-host.** Hermes itself uses SQLite
-successfully for a single-user/single-process tool. Genesis's
-multi-org-from-day-one requirement (decision #3) pushes toward Postgres
-even for self-host, to avoid maintaining two storage backends with
-subtly different transaction/locking semantics. Leaning **Postgres
-everywhere**, with a single-container `docker-compose` (app + Postgres)
-as the self-host story instead of a SQLite "just one file" story —
-flag this explicitly since it's a real tradeoff, not a given.
+### 1a. Storage: Hermes-mirrored hybrid, not Postgres
+
+**Decided** (reversing an earlier "Postgres everywhere" lean), after
+reading Hermes's own source rather than assuming: Hermes itself is not
+pure-files. It draws a specific, consistent line, and Genesis copies
+that line rather than copying the word "files" too literally:
+
+- **Curated, human-facing, low-volume data → plain files.** Memory,
+  skills, config, specs, steering docs — directly inspectable,
+  git-diffable, hand-editable. Mirrors Hermes's `MEMORY.md`/`USER.md`
+  (markdown, `§`-delimited entries, char-budget enforced on write),
+  skills (one directory per skill: `SKILL.md` + `scripts/`/
+  `references/`/`templates/`), and `config.yaml`.
+- **High-volume, relational, queryable data → embedded SQLite** (pure
+  Go, `modernc.org/sqlite` — no CGO, so the single-binary story holds).
+  Task graphs, task nodes, conductor runs, sessions/messages, the audit
+  log, and full-text search over any of it. This is exactly Hermes's
+  own `state.db` role — WAL mode, one writer, a read pool, corruption
+  quarantine instead of a crash, FTS5-equivalent search.
+- **One shared write primitive**, ported from Hermes's
+  `atomic_write_text`: temp file → write → fsync → atomic rename, with
+  forced `0600` permissions for anything secret and mode-preservation
+  otherwise. Every destructive file rewrite in Genesis goes through
+  this, no exceptions — it's the actual backbone of "file-based," not a
+  library choice.
+- **Defensive-read patterns ported too:** a sidecar `.lock` file per
+  data file (not locking the data file itself, so it stays atomically
+  replaceable), drift detection that refuses to silently clobber an
+  externally-edited file and snapshots a timestamped `.bak` first,
+  tolerant parsing with *logged* auto-repair for shape mismatches
+  rather than a hard crash, strict UTF-8 decoding (never a lossy
+  fallback that then gets persisted over the real bytes).
+- **Multi-org (decision #3) maps to directories, not a schema column.**
+  One org = one directory tree, exactly how Hermes profiles already
+  work (`~/.hermes/profiles/<name>/`):
+  ```
+  genesis-home/
+  └── orgs/
+      └── <org_id>/
+          ├── memory/            # MEMORY.md-equivalent entries, per project
+          ├── skills/            # one dir per skill, SKILL.md + subdirs
+          ├── specs/             # requirements/design/tasks docs
+          ├── steering/          # persistent project context docs
+          ├── config.yaml        # org settings, provider aliases, policy
+          ├── state.db           # SQLite: task graphs, sessions, audit log, search
+          └── archives/          # exported/imported .gnx snapshots
+  ```
+- **Hosted mode is the same layout, many times over** — one
+  `orgs/<org_id>/` tree per tenant on shared storage, not a different
+  storage engine. This needs its own backup/snapshot strategy once
+  there are many orgs on one instance (flagged in §9 as a question, not
+  resolved here).
 
 ## 2. Core Data Model (sketch — full schema is its own doc later)
 
-Every row below carries an `org_id`, per decision #3.
+Every record below is scoped under one org's directory tree (§1a), and
+each row notes which half of the hybrid actually holds it.
 
-| Entity | Purpose |
-|---|---|
-| `orgs`, `users`, `memberships` | Multi-tenant identity + RBAC roles. |
-| `workers` | Any registered agent: `kind` (native / adapter), `adapter_type` (cli/acp/mcp/human/none), config, org-scoped permissions. |
-| `provider_credentials` | Per-org (or per-user, scoped) model-provider credentials — see §3. Never exported in archives (decision in `01`, §7). |
-| `model_aliases` | User-defined short names → provider + model + optional custom `base_url`. |
-| `task_graphs` / `task_nodes` | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
-| `specs` | Kiro-style `requirements` / `design` / `tasks` structured documents attached to a spec-type node. |
-| `conductor_runs` | Goal decomposition instances: parent goal, child work items, acceptance criteria, retry/follow-up decisions, monitoring-loop state. |
-| `sessions` | Live interactive threads with a worker — branchable/resumable, linkable to a task node. |
-| `knowledge_records` | Memory entries, scoped org/project/worker, with provenance (which worker/session produced it). |
-| `skills` | Versioned, shared-or-scoped reusable procedures; usage telemetry. |
-| `steering_docs` | Persistent project-level context/conventions injected into workers touching that project. |
-| `hooks` | Event → task-graph-advance bindings (file change, task complete, schedule, webhook). |
-| `schedules` | Cron-equivalent recurring triggers. |
-| `budgets` | Per-org/per-worker/per-project cost ceilings + spend tracking. |
-| `audit_log` | Every tool call, decision, and approval, linked to its task thread. |
-| `archive_snapshots` | Record of exports/imports — what left, what came in, when. |
+| Entity | Storage | Purpose |
+|---|---|---|
+| `orgs`, `users`, `memberships` | files (`config.yaml` + an org index) | Multi-tenant identity + RBAC roles. |
+| `workers` | SQLite | Any registered agent: `kind` (native / adapter), `adapter_type` (cli/acp/mcp/human/none), config, org-scoped permissions. |
+| `provider_credentials` | files, `0600`, never archived | Per-org (or per-user, scoped) model-provider credentials — see §3. Never exported in archives (decision in `01`, §7). |
+| `model_aliases` | `config.yaml` | User-defined short names → provider + model + optional custom `base_url`. |
+| `task_graphs` / `task_nodes` | SQLite | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
+| `specs` | files (`specs/`) | Kiro-style `requirements` / `design` / `tasks` documents attached to a spec-type node — markdown, human-editable, like the rest of the files half. |
+| `conductor_runs` | SQLite | Goal decomposition instances: parent goal, child work items, acceptance criteria, retry/follow-up decisions, monitoring-loop state. |
+| `sessions` / messages | SQLite (+ JSONL transcript dumps, Hermes-style) | Live interactive threads with a worker — branchable/resumable, linkable to a task node. |
+| `knowledge_records` | files (`memory/`) | Memory entries, scoped org/project/worker, with provenance (which worker/session produced it). |
+| `skills` | files (`skills/<name>/SKILL.md` + subdirs) | Versioned, shared-or-scoped reusable procedures; usage telemetry in SQLite. |
+| `steering_docs` | files (`steering/`) | Persistent project-level context/conventions injected into workers touching that project. |
+| `hooks` | SQLite | Event → task-graph-advance bindings (file change, task complete, schedule, webhook). |
+| `schedules` | files (`jobs.json`, Hermes cron-style) | Cron-equivalent recurring triggers, tolerant-parsed with logged auto-repair. |
+| `budgets` | SQLite | Per-org/per-worker/per-project cost ceilings + spend tracking. |
+| `audit_log` | SQLite (FTS-indexed) | Every tool call, decision, and approval, linked to its task thread. |
+| `archive_snapshots` | files (`archives/`) | Record of exports/imports — what left, what came in, when. |
 
 ## 3. Model Provider Registry
 
@@ -188,11 +234,13 @@ in this architecture pass.
 ## 6. Archive Service (`.gnx`)
 
 Implements the format sketched in `01` §7 as its own package: export
-walks `org_id`-scoped rows across the entities in §2 (minus
-`provider_credentials`' actual secret values) into the zip container;
-import reverses it, re-linking credential references against the
-importing instance's own `provider_credentials` table and flagging
-anything unresolved for the user to supply.
+walks one org's directory tree (§1a) — the files half directly (copy
+memory/skills/specs/steering into the container as-is) and the SQLite
+half via a query dump (minus `provider_credentials`' actual secret
+values, which live in files and are excluded outright); import
+reverses it, re-linking credential references against the importing
+instance's own `provider_credentials` files and flagging anything
+unresolved for the user to supply.
 
 ## 7. API Surface (sketch)
 
@@ -210,28 +258,42 @@ anything unresolved for the user to supply.
 
 ## 8. Deployment Topologies
 
-- **Self-host:** single `genesisd` binary + Postgres, docker-compose,
-  one org, no billing/tenant-isolation UI surfaced (even though the
-  schema supports it).
-- **Hosted:** same binary, run multi-tenant; `org_id` scoping already
-  in the schema does the isolation work; add billing, usage metering,
-  and admin tooling on top as hosted-only concerns layered over the
-  same core.
+- **Self-host:** single `genesisd` binary, zero external services —
+  the hybrid store (§1a) is files + an embedded SQLite file, so there's
+  no second container to run. One org directory under `genesis-home/`,
+  no billing/tenant-isolation UI surfaced (even though the layout
+  already supports more than one).
+- **Hosted:** same binary, same per-org directory layout, just many of
+  them on shared storage; add billing, usage metering, admin tooling,
+  and a backup/snapshot strategy for the many-orgs case (§9) as
+  hosted-only concerns layered over the same core.
 
 ## 9. Open Questions From This Pass
 
-1. Postgres-everywhere vs. Postgres-hosted/SQLite-self-host (§1) — needs
-   a decision before `03-data-model.md` locks the schema.
+1. **Hosted-mode backup/snapshot strategy for many org directories on
+   shared storage** (§1a) — self-host backup is trivial (it's one
+   directory, rsync/tar it), but hosted mode with many orgs on one
+   instance needs an actual policy: per-org snapshotting cadence,
+   where backups live, how a restore is scoped to one org without
+   touching its neighbors. Superseded the old Postgres-vs-SQLite
+   question now that storage is resolved as the files+SQLite hybrid.
 2. Exact ACP library/SDK to build on for the Go server+client
-   implementation (§4.2) — needs a feasibility check; ACP tooling may
-   be more mature in TS/Python than Go today.
+   implementation (§4.2) — **resolved**: Go ACP tooling is more mature
+   than assumed; `coder/acp-go-sdk` has a working Claude Code bridge
+   example, and `ironpark/acp-go` covers v1 stable plus the v2 draft
+   with HTTP/WebSocket remote transports. Building on `coder/acp-go-sdk`
+   as the base.
 3. How much of the native runtime (§5) ships in v1 vs. "adapters only,
    bring your own agent for now" — this is a scope-vs-ambition call the
    user should make explicitly rather than have it default from
    engineering convenience.
-4. Realtime transport choice: WebSocket vs. SSE vs. both (SSE for
-   one-way streams, WS where the client needs to push too) — affects
-   both the Go server and the Flutter client's networking layer choice.
+4. Realtime transport choice — **resolved**: SSE for server→client
+   streaming (session tokens, task-graph updates, conductor progress),
+   plain HTTP POST for client→server actions (approve, send, cancel).
+   Scales behind ordinary load balancers without WebSocket's
+   sticky-session complexity, which matters given the hosted
+   multi-tenant commitment (decision #1). WebSocket stays an option
+   later only if something needs true bidirectional push.
 
 ## 10. Suggested Next Documents
 
