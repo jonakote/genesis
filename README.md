@@ -12,9 +12,13 @@ through a web UI first, then mobile and desktop.
 ## Start here
 
 - [`docs/01-vision-and-high-level-plan.md`](docs/01-vision-and-high-level-plan.md)
-  — the current high-level plan: concepts, feature set, draft architecture,
-  the archive format sketch, open questions.
+  — vision, concepts, feature set, Decisions Log (hosting, stack, org
+  model, Hermes independence, UI stack).
+- [`docs/02-architecture.md`](docs/02-architecture.md) — Go service
+  decomposition, data model sketch, the model-provider registry
+  (custom endpoints + full Hermes-parity provider catalog), the
+  CLI/ACP/MCP adapter contract, and open architecture questions.
 
-Further design docs (architecture, data model, adapter contract, archive
-spec, UI/UX, roadmap) will be added to `docs/` as each area gets planned
-in detail — see §11 of the plan above for the list.
+Further design docs (data model, native runtime, archive spec, UI/UX)
+will be added to `docs/` as each area gets planned in detail — see §10
+of the architecture doc for the list.
