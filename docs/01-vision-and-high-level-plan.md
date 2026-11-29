@@ -14,10 +14,10 @@ through a web UI first, then mobile and desktop clients built on the same
 engine.
 
 It is not a wrapper around one agent framework. It's a **control plane +
-runtime** that can run Hermes, Claude Code, Codex, CrewAI crews, a raw LLM
-API call, or a human — side by side, under one org chart, one task graph,
-and one knowledge base — and let you manage, audit, and extend all of it
-from any device.
+runtime** that can run Hermes, Claude Code, Codex, a Kiro-Crew-style bot,
+a raw LLM API call, or a human — side by side, under one org chart, one
+task graph, and one knowledge base — and let you manage, audit, and
+extend all of it from any device.
 
 ### One-line pitches for each surface this draws from
 
@@ -32,20 +32,36 @@ from any device.
   improving skills, durable background systems (cron, kanban, curator),
   multi-platform delivery, provider/model agnosticism, profiles, session
   branching/resume.
-- **From CrewAI**: the *execution model* — role-based autonomous crews for
-  loosely-structured collaboration, Flows for event-driven state machines
-  with explicit branching/checkpointing where determinism matters, native
-  MCP/A2A support.
+- **From Kiro Crew** (AWS's open-source, self-hostable multi-agent
+  workspace built on top of Kiro — a distinct product from the Kiro IDE
+  itself, and distinct from CrewAI the Python framework): the
+  *cross-session coordination model* — **Conductor mode** (decompose one
+  goal into discrete work items, run each in its own worker session,
+  check acceptance criteria per item, decide retry/follow-up/finish,
+  survive tab closes and turn caps via a durable monitoring loop);
+  **Bots** (durable, named, long-running agents that own one slice of
+  the work — e.g. "build health," "deployment" — with their own memory,
+  goals, and permission limits, and no end date); **Subagents** (ad-hoc
+  parallel fan-out for research/prototyping inside one conversation,
+  results flow back to the parent automatically); **Workflows**
+  (explicit, authored-script orchestration — fan-out, pipelines,
+  judge-and-verify stages — for repeatable multi-agent structure, as
+  distinct from one-off subagent calls); built on the **Agent Client
+  Protocol (ACP)** with live, per-agent observability (an Activity view,
+  one card per agent, showing plan/tool-calls/approvals as they happen);
+  a `session_send` primitive for one session to message another
+  directly; and multi-instance management (one hub overseeing several
+  remote Crew instances).
 - **Genesis-original**: the archive/sync layer, cross-surface session
   continuity (start on web, continue on mobile, hand off to desktop), and a
-  unified task-graph that can mix spec-driven, crew-autonomous, and purely
+  unified task-graph that can mix spec-driven, crew-coordinated, and purely
   manual-human nodes in the same workflow.
 
 ## 2. Core Design Principles
 
 1. **Agent-agnostic.** Any agent that can accept a task and report a
-   result is a worker: Hermes, Claude Code, Codex, a CrewAI crew, an n8n
-   workflow, a human. The engine defines an adapter contract, not a
+   result is a worker: Hermes, Claude Code, Codex, a Kiro Crew bot, an
+   n8n workflow, a human. The engine defines an adapter contract, not a
    specific SDK dependency.
 2. **Model-agnostic.** No hardcoded provider. Model choice is a per-agent,
    per-task, or per-org setting, resolved through a provider abstraction
@@ -55,10 +71,10 @@ from any device.
    all clients of one engine API (REST/GraphQL + realtime channel for
    streaming). No business logic lives only in a UI layer.
 4. **Spec-driven AND autonomous, not forced into one.** Some work wants
-   Kiro-style requirements → design → tasks rigor; some wants CrewAI-style
-   "give the crew a goal and let them collaborate." Genesis supports both
-   as task-node types in the same graph, chosen per task, not per
-   installation.
+   Kiro-style requirements → design → tasks rigor; some wants Kiro-Crew-
+   style "give it a goal, let Conductor mode decompose and run it across
+   worker sessions." Genesis supports both as task-node types in the same
+   graph, chosen per task, not per installation.
 5. **Durable by default.** Task state, agent state, and conversation/
    knowledge state survive process restarts — SQLite/Postgres-backed, not
    memory-resident. (Mirrors Hermes's kanban/cron durability model, scoped
@@ -77,10 +93,10 @@ from any device.
 | Term | Meaning |
 |---|---|
 | **Engine** | The core server: task graph, state store, policy engine, adapter registry, sync/archive service. Headless; UI-agnostic. |
-| **Worker** | Any agent instance registered with the engine (Hermes session, Claude Code subprocess, CrewAI crew, human user, webhook-driven script). |
-| **Adapter** | The engine's integration point for one worker runtime — translates engine task/result schema to that runtime's native protocol (CLI, API, MCP, A2A). |
+| **Worker** | Any agent instance registered with the engine (Hermes session, Claude Code subprocess, Kiro Crew bot, human user, webhook-driven script). |
+| **Adapter** | The engine's integration point for one worker runtime — translates engine task/result schema to that runtime's native protocol (CLI, API, MCP, ACP). |
 | **Org Chart** | Hierarchy of workers (and humans) with roles, reporting lines, and permission scopes — Paperclip's model, generalized to any worker type. |
-| **Task Graph (Flow)** | A CrewAI-Flow-style directed graph of task nodes with dependencies, branching, and checkpoints. A task node can be: a spec-driven unit (requirements/design/tasks/implementation, Kiro-style), a crew-autonomous unit (goal + role-played collaboration, CrewAI-style), or a leaf tool call. |
+| **Task Graph (Flow)** | A directed graph of task nodes with dependencies, branching, and checkpoints — in the spirit of Kiro Crew's authored Workflows (fan-out/pipeline/judge-and-verify stages). A task node can be: a spec-driven unit (requirements/design/tasks/implementation, Kiro-style), a Conductor-coordinated unit (one goal decomposed into worker sessions with acceptance-criteria checks, Kiro-Crew-style), or a leaf tool call. |
 | **Spec** | A Kiro-style structured artifact (`requirements.md`, `design.md`, `tasks.md` equivalents, stored as structured data, rendered as markdown) attached to a task-graph node. |
 | **Steering Context** | Persistent, scoped instructions (project conventions, security rules, org policy) injected into every worker touching a given project/board — generalization of Kiro's steering files + Hermes's `AGENTS.md`/skills + Paperclip's shared skills. |
 | **Hook** | Event-driven trigger (file changed, task completed, schedule fired, webhook received) that starts or advances a task-graph node — Kiro hooks + Hermes cron, unified. |
@@ -92,16 +108,18 @@ from any device.
 
 ### 4.1 Multi-agent orchestration
 - Org chart: humans + agents, roles, reporting lines, scoped permissions and secrets (Paperclip).
-- Task graph / Flows: sequential, parallel, hierarchical, and conditional-branch execution; checkpointing and replay-from-step; fork a flow to try an alternate path without losing the original (CrewAI Flows + Hermes `/branch`, generalized to whole flows).
-- Crew mode: goal + role-played agents collaborating autonomously on a task node, manager-agent-mediated or peer (CrewAI Crews).
+- Task graph / Workflows: sequential, parallel, hierarchical, and conditional-branch execution; checkpointing and replay-from-step; fork a flow to try an alternate path without losing the original (Kiro Crew Workflows' fan-out/pipeline/judge-and-verify stages + Hermes `/branch`, generalized to whole flows).
+- Conductor mode: give a task node one goal; it's decomposed into discrete work items, each run in its own worker session, checked against acceptance criteria, with retry/follow-up/finish decided automatically — survives disconnects via a durable monitoring loop (Kiro Crew).
+- Bots: durable, named, long-running workers that own one ongoing slice of work (e.g. "build health," "release readiness"), with their own memory, goals, and permission limits, and no end date (Kiro Crew Bots + Paperclip's org-chart roles, merged).
+- Subagents: ad-hoc parallel fan-out for research/prototyping inside a live session, with results flowing back to the parent automatically (Kiro Crew Subagents + Hermes `delegate_task`, already near-identical primitives).
 - Spec mode: requirements → design → tasks → implementation → verification, as a first-class alternative task-node type, with living docs that update as the work progresses (Kiro).
-- Mixed graphs: a single flow can have spec-driven nodes, crew nodes, single-tool-call nodes, and human-approval nodes side by side.
+- Mixed graphs: a single flow can have spec-driven nodes, Conductor/Bot-coordinated nodes, single-tool-call nodes, and human-approval nodes side by side.
 - Heartbeats / wake conditions: agents activate on assignment, follow-up message, schedule, or webhook — not just "always running" (Paperclip heartbeats + Hermes cron).
 
 ### 4.2 Agent & model agnosticism
-- Adapter registry: Hermes, Claude Code, Codex CLI, CrewAI, raw LLM API, custom MCP/A2A worker, human-in-the-loop — "bring your own agent, any runtime."
+- Adapter registry: Hermes, Claude Code, Codex CLI, Kiro Crew bots, raw LLM API, custom MCP/ACP worker, human-in-the-loop — "bring your own agent, any runtime."
 - Per-task or per-worker model/provider override; credential pools; local-model support; a built-in OpenAI-compatible proxy mode so any external tool can point at Genesis-managed models (Hermes `hermes proxy` pattern, generalized).
-- A2A + MCP as first-class wire protocols for worker-to-worker and worker-to-tool communication, so external agents can plug in without a bespoke adapter.
+- MCP (tools) and ACP (agent-to-client/observability, Kiro Crew's wire protocol) as first-class integration points, so external agents and tools can plug in without a bespoke adapter; a `session_send`-style primitive (Kiro Crew) lets one worker message another's session directly, not just the engine mediating everything.
 
 ### 4.3 Governance & safety
 - Unified approval policy engine: per-action risk classification (smart/manual/off, Hermes-style), per-role/per-agent override (Paperclip-style "ask first / allowed / off" per connection).
@@ -146,7 +164,7 @@ from any device.
 ├───────────────────────┬──────────────────────────────────┤
 │                 Adapter Layer (plugin bus)                 │
 │  Hermes Adapter | Claude Code Adapter | Codex Adapter |     │
-│  CrewAI Adapter | MCP/A2A Generic Adapter | Human Adapter   │
+│  Kiro Crew Adapter | Generic MCP/ACP Adapter | Human Adapter│
 ├───────────────────────┴──────────────────────────────────┤
 │              Durable State (Postgres/SQLite)               │
 │   orgs · workers · tasks/flows · specs · knowledge ·        │
