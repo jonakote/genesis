@@ -28,10 +28,14 @@ extend all of it from any device.
   (requirements → design → tasks → implementation), steering files for
   persistent project context, hooks for event-driven automation, a
   vibe-mode/spec-mode split.
-- **From Hermes**: the *runtime substrate* — persistent memory, self-
-  improving skills, durable background systems (cron, kanban, curator),
-  multi-platform delivery, provider/model agnosticism, profiles, session
-  branching/resume.
+- **From Hermes**: the *proof that this feature set works* — persistent
+  memory, self-improving skills, durable background systems (cron,
+  kanban, curator), multi-platform delivery, provider/model
+  agnosticism, profiles, session branching/resume. Genesis studies this
+  and builds its own independent, native implementation of equivalent
+  capability — it does not depend on Hermes as software. (See §10,
+  decision #4 — this was revised from the first review's "Hermes as
+  reference adapter" framing.)
 - **From Kiro Crew** (AWS's open-source, self-hostable multi-agent
   workspace built on top of Kiro — a distinct product from the Kiro IDE
   itself, and distinct from CrewAI the Python framework): the
@@ -117,7 +121,8 @@ extend all of it from any device.
 - Heartbeats / wake conditions: agents activate on assignment, follow-up message, schedule, or webhook — not just "always running" (Paperclip heartbeats + Hermes cron).
 
 ### 4.2 Agent & model agnosticism
-- Adapter registry: Hermes, Claude Code, Codex CLI, Kiro Crew bots, raw LLM API, custom MCP/ACP worker, human-in-the-loop — "bring your own agent, any runtime."
+- Native Genesis agent runtime: a first-party, built-in worker type with its own persistent memory, skills, and scheduling — an independent, native implementation of what Hermes proved out, not a dependency on Hermes itself.
+- Adapter registry for everything else: Hermes, Claude Code, Codex CLI, Kiro Crew bots, raw LLM API, custom MCP/ACP worker, human-in-the-loop — "bring your own agent, any runtime," all optional and symmetric, none privileged over the native runtime.
 - Per-task or per-worker model/provider override; credential pools; local-model support; a built-in OpenAI-compatible proxy mode so any external tool can point at Genesis-managed models (Hermes `hermes proxy` pattern, generalized).
 - MCP (tools) and ACP (agent-to-client/observability, Kiro Crew's wire protocol) as first-class integration points, so external agents and tools can plug in without a bespoke adapter; a `session_send`-style primitive (Kiro Crew) lets one worker message another's session directly, not just the engine mediating everything.
 
@@ -139,9 +144,9 @@ extend all of it from any device.
 - Use cases: move from a solo instance to a team instance, snapshot-before-risky-change rollback (beyond Hermes's per-session `/rollback`, at the whole-project level), share a reusable "team template" (Paperclip Ready-Made Teams) as a file instead of a live connection.
 
 ### 4.6 Multi-surface delivery
-- **Web UI (v1 target):** full control plane — org chart, task boards (kanban + flow graph view), spec editor, live session chat per worker, artifact viewer with inline comments (Paperclip), approval queue.
-- **Mobile (v2):** monitor + approve + chat; not necessarily full graph editing on small screens, mirrors Paperclip's "mobile ready, monitor and manage" framing.
-- **Desktop (v3):** full control plane + local-first mode (can run the engine itself locally, not just as a thin client) — this is where Hermes's existing desktop-app/TUI/plugin ecosystem is the most direct donor.
+- **Web UI (v1 target, React):** full control plane — org chart, task boards (kanban + flow graph view), spec editor, live session chat per worker, artifact viewer with inline comments (Paperclip), approval queue.
+- **Mobile (v2, Flutter):** monitor + approve + chat; not necessarily full graph editing on small screens, mirrors Paperclip's "mobile ready, monitor and manage" framing.
+- **Desktop (v3, Flutter):** full control plane + local-first mode (can run the engine itself locally, not just as a thin client). Mobile and desktop share one Flutter codebase with adaptive layouts — same business logic, different shells — rather than two separate native builds.
 - All three are clients of the same engine API; no surface gets features the API doesn't expose.
 
 ### 4.7 Scheduling & automation
@@ -154,17 +159,19 @@ extend all of it from any device.
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                     Clients (thin)                        │
-│   Web UI  |  Mobile App  |  Desktop App  |  CLI (later)   │
+│   Web UI (React)  |  Mobile App (Flutter)  |  Desktop     │
+│                        App (Flutter, shared codebase)      │
 └───────────────────────┬────────────────────────────────────┘
                          │ REST/GraphQL + realtime (WS/SSE)
 ┌───────────────────────▼────────────────────────────────────┐
-│                     Genesis Engine API                     │
+│                     Genesis Engine API (Go)                 │
 │  Auth · Org/RBAC · Task Graph Service · Policy Engine      │
 │  Knowledge Service · Scheduler/Hooks · Archive Service     │
 ├───────────────────────┬──────────────────────────────────┤
-│                 Adapter Layer (plugin bus)                 │
-│  Hermes Adapter | Claude Code Adapter | Codex Adapter |     │
-│  Kiro Crew Adapter | Generic MCP/ACP Adapter | Human Adapter│
+│   Native Agent Runtime        │   Adapter Layer (plugin bus) │
+│   (first-party, Hermes-       │   Hermes | Claude Code |     │
+│   inspired but independent)   │   Codex | Kiro Crew |        │
+│                                │   Generic MCP/ACP | Human    │
 ├───────────────────────┴──────────────────────────────────┤
 │              Durable State (Postgres/SQLite)               │
 │   orgs · workers · tasks/flows · specs · knowledge ·        │
@@ -293,24 +300,33 @@ that used to live here):
    expensive later migration of bolting multi-tenancy onto a single-
    tenant schema, and is required anyway by decision #1 (hosted mode
    needs tenant isolation).
-4. **Relationship to Hermes: adapter-contract-first, Hermes as the
-   reference adapter implementation — not embedded, not reimplemented.**
-   The engine's task/worker/memory/skill schemas are designed to be
-   genuinely agent-agnostic with no Hermes-shaped assumptions baked in.
-   Hermes becomes the *first* adapter built against that neutral
-   contract — its sessions, skills, memory, cron, and kanban map onto the
-   engine's generic schemas through a translation layer, exactly as a
-   future Claude Code or Kiro Crew adapter would. This gets v1 moving by
-   leaning on Hermes's maturity, while using "does Hermes map cleanly
-   through the generic contract?" as the actual validation that the
-   contract is agent-agnostic rather than just claimed to be.
-5. **Naming: deferred.** "Genesis" stays the project/repo name. Product
-   names for the engine, web UI, and archive format are decided closer to
-   launch, not now.
+4. **Relationship to Hermes: independent — Genesis does not depend on
+   Hermes as software.** *Revised from the first review*, which had
+   proposed "adapter-contract-first, Hermes as the reference adapter
+   implementation." The user's direction is firmer than that: Genesis
+   builds its own native agent runtime — persistent memory, skills,
+   scheduling, durable multi-agent coordination, governance — as
+   first-party Go services, directly. Hermes is studied as proof the
+   feature set works, not depended on as a library, subprocess, or
+   adapter target. An actual Hermes instance *can* still be plugged in
+   later as one optional external worker, exactly as Claude Code or Kiro
+   Crew could be — but that's symmetric with every other adapter, never
+   a core dependency, and not required for Genesis to function at all.
+5. **Naming: "Genesis" is the platform name.** Not deferred — this is
+   the actual product name, not just the repo/project name. Sub-product
+   naming (e.g. the archive format, if it wants a name beyond `.gnx`)
+   can still wait.
+6. **UI stack: React for web, Flutter for mobile and desktop.** Web
+   ships first per the user's priority. Mobile and desktop are a single
+   shared Flutter codebase with adaptive layouts rather than two separate
+   native builds — both are still pure thin clients of the Go engine API,
+   consistent with the engine-first principle (§2.3); no engine logic
+   lives in the Flutter app just because it's capable of running
+   standalone.
 
 No open questions remain from this round. New ones (specific DB engine,
-specific frontend framework/meta-framework, deployment/orchestration
-tooling, exact adapter contract shape) will surface while writing
+exact adapter contract shape, deployment/orchestration tooling, the
+native runtime's internal module boundaries) will surface while writing
 `02-architecture.md` and are expected — they'll be logged there, not
 retrofitted into this document.
 
