@@ -27,7 +27,9 @@ engine, exposed through a web UI (React) first, then mobile and desktop
 - [`docs/05-archive-format-spec.md`](docs/05-archive-format-spec.md)
   — the `.gnx` container format: manifest, secrets policy, partial
   export/import, additive-not-overwriting import semantics.
+- [`docs/08-roadmap.md`](docs/08-roadmap.md) — phased v1/v2/v3 scope
+  and v1's dependency-ordered build milestones (M0-M11).
 
-Further design docs (UI/UX, roadmap) will be added to `docs/` as each
-area gets planned in detail — see §5 of the data model doc and §6 of
-the archive format doc for what's next.
+Further design docs (web UI/UX, Flutter UI/UX) will be added to
+`docs/` as each area gets planned in detail — see `08-roadmap.md` §6
+for what's next.

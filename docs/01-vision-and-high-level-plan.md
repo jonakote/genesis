@@ -268,8 +268,12 @@ By the point this roadmap is "done" (subject to revision as we build):
   user's own instruction; the other two are designed-for but not built
   until the engine + web UI are solid.
 - Not implementing every adapter on day one — ship with 1-2 reference
-  adapters (Hermes + one more) that prove the adapter contract is real,
-  add the rest incrementally.
+  adapters (CLI, i.e. Claude Code or Codex, plus one more) that prove
+  the adapter contract is real, add the rest incrementally. (Note:
+  earlier drafts of this bullet said "Hermes + one more" — stale once
+  decision #4 below settled that Hermes isn't a dependency or
+  reference adapter at all; the adapter types that actually exist in
+  `02`/`03` are CLI, ACP, and human.)
 - Not building a marketplace/ecosystem for third-party teams/skills in
   v1 — that's a plausible v2+ idea (Paperclip has one), explicitly
   deferred.
@@ -291,8 +295,10 @@ that used to live here):
    streaming responses, adapter calls to external agent runtimes/APIs —
    which goroutines/channels handle with less friction than Rust's
    ownership model and less overhead than Python's GIL-bound concurrency.
-   Mature ecosystem for exactly this shape of system (gRPC, Postgres
-   drivers/ORMs, durable-execution patterns). The web UI is TypeScript/
+   Mature ecosystem for exactly this shape of system (gRPC, the pure-Go
+   SQLite driver used for the hybrid storage layer, durable-execution
+   patterns — see `02` §1a for why storage ended up files+SQLite, not
+   Postgres as originally assumed here). The web UI is TypeScript/
    React regardless of backend language choice — that was never actually
    in question.
 3. **Identity/org model: multi-org-capable data model from day one, but
