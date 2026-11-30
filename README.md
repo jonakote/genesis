@@ -34,9 +34,11 @@ engine, exposed through a web UI (React) first, then mobile and desktop
 7. [`docs/07-ui-ux-flutter.md`](docs/07-ui-ux-flutter.md) — the shared
    Flutter app: mobile (v2, monitor+approve+chat) and desktop (v3,
    full control-plane parity + local-first mode).
+8. [`docs/09-context-efficiency-and-learning.md`](docs/09-context-efficiency-and-learning.md)
+   — token/context efficiency and governed knowledge-learning strategy,
+   distinguishing v1 adapter capabilities from v2 native-runtime scope.
 
-The planning-phase document set is now complete across every area
-identified in the original vision doc. Each doc's own "Open Questions"
-section (never deleted, only marked `**resolved**` in place) is the
-living record of what's still undecided — check there before starting
-implementation on any given area.
+The planning docs are a specification baseline, not proof that every
+technical assumption has been validated. Each doc's Open Questions
+section records the decisions and implementation-time checks that
+remain; review those before starting the corresponding work.
