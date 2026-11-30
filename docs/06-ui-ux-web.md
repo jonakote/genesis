@@ -141,7 +141,10 @@ blocking:
 type TokenPayload = { text: string };
 type ToolCallPayload = { id: string; name: string; arguments: Record<string, unknown> };
 type ToolResultPayload = { toolCallId: string; result: unknown; isError: boolean };
-type StatusChangePayload = { from: WorkerStatus; to: WorkerStatus };
+type WorkerStatus = "starting" | "idle" | "running" | "waiting_approval" | "error" | "stopped";
+type NodeStatus = "pending" | "running" | "blocked" | "done" | "failed";
+type StatusChangePayload = { entity: "worker"; from: WorkerStatus; to: WorkerStatus };
+type NodeStatusChangePayload = { entity: "task_node"; nodeId: string; from: NodeStatus; to: NodeStatus };
 type DonePayload = { reason: "completed" | "stopped" | "error" };
 type ErrorPayload = { message: string; recoverable: boolean };
 ```

@@ -332,26 +332,16 @@ that used to live here):
    lives in the Flutter app just because it's capable of running
    standalone.
 
-No open questions remain from this round. New ones (specific DB engine,
-exact adapter contract shape, deployment/orchestration tooling, the
-native runtime's internal module boundaries) will surface while writing
-`02-architecture.md` and are expected — they'll be logged there, not
-retrofitted into this document.
+The v1 planning decisions are recorded across `02` through `08`.
+Implementation should still validate the explicit technical constraints
+and open questions in each document before shipping those areas; this
+planning set is a specification baseline, not a claim that every
+operational detail has already been proven.
 
-## 11. Suggested Next Documents (once this is reviewed)
+## 11. Planning Documents
 
-- `docs/02-architecture.md` — concrete component design, chosen stack,
-  deployment model.
-- `docs/03-data-model.md` — entities, schemas, the task-graph state
-  machine in detail.
-- `docs/04-adapter-contract.md` — the exact API any worker adapter must
-  implement.
-- `docs/05-archive-format-spec.md` — full `.gnx` spec with versioning and
-  migration rules.
-- `docs/06-ui-ux-web.md` — web UI information architecture and key
-  screens.
-- `docs/07-roadmap.md` — phased milestones with scope cuts per phase.
-
----
-*This document is intentionally a first pass. Nothing in it should be
-treated as locked until the open questions in §10 are resolved.*
+The planning set is maintained in `docs/`: `02-architecture.md`,
+`03-data-model.md`, `05-archive-format-spec.md`, `06-ui-ux-web.md`,
+`07-ui-ux-flutter.md`, and `08-roadmap.md`. A dedicated native-runtime
+design is deferred until v2 scoping begins; it is intentionally not a
+v1 prerequisite.

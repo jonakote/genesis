@@ -5,7 +5,8 @@
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
 > multi-org schema from day one, self-host + hosted). Storage is
 > resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
-> All 4 of §9's questions are now resolved; v1 is **adapters-only**
+> 4 of §9's first-pass decisions are resolved; §9.5 records a
+> remaining hosted-storage validation constraint. v1 is **adapters-only**
 > (§5): no native agent runtime, no ACP server, until v2.
 
 ## 1. Service Decomposition (Go, modular monolith first)
@@ -27,7 +28,7 @@ genesis/
 │   ├── org/                 # orgs, users, RBAC, multi-tenant scoping
 │   ├── worker/               # worker registry (native + adapter-backed)
 │   ├── providers/            # model provider registry — §3
-│   ├── adapters/             # CLI/ACP/MCP adapter implementations — §4
+│   ├── adapters/             # CLI/ACP agent adapters — §4
 │   ├── runtime/              # the native agent runtime — §5
 │   ├── taskgraph/            # flows, task nodes, checkpoints, branching
 │   ├── spec/                 # Kiro-style requirements/design/tasks artifacts
@@ -89,11 +90,18 @@ that line rather than copying the word "files" too literally:
           ├── state.db           # SQLite: task graphs, sessions, audit log, search
           └── archives/          # exported/imported .gnx snapshots
   ```
-- **Hosted mode is the same layout, many times over** — one
-  `orgs/<org_id>/` tree per tenant on shared storage, not a different
-  storage engine. This needs its own backup/snapshot strategy once
-  there are many orgs on one instance (flagged in §9 as a question, not
-  resolved here).
+- **Hosted mode is the same logical layout, many times over** — one
+  `orgs/<org_id>/` tree per tenant. This does **not** imply every
+  service replica may open every org's SQLite file concurrently: WAL
+  and file locking must be validated against the actual filesystem and
+  deployment topology before horizontal replicas are promised. Until
+  that validation, route each org's writes to one owning engine process
+  (or use a supported shared-storage/locking design); do not assume
+  SQLite WAL on arbitrary network storage is safe. File permissions
+  (`0600`) protect secrets from other host users, **not** from the
+  Genesis process itself — hosted tenant isolation must be enforced in
+  authorization and org-scoped store access, and backups/logs must not
+  cross org boundaries.
 
 ## 2. Core Data Model (sketch — full schema is its own doc later)
 
@@ -103,7 +111,7 @@ each row notes which half of the hybrid actually holds it.
 | Entity | Storage | Purpose |
 |---|---|---|
 | `orgs`, `users`, `memberships` | files (`config.yaml` + an org index) | Multi-tenant identity + RBAC roles. |
-| `workers` | SQLite | Any registered agent: `kind` (native / adapter), `adapter_type` (cli/acp/mcp/human/none), config, org-scoped permissions. |
+| `workers` | SQLite | Any registered v1 agent: `kind='adapter'`, `adapter_type` (`cli`/`acp`/`human`), config, org-scoped permissions. Native workers and any MCP-specific worker type are deferred/not in v1. |
 | `provider_credentials` | files, `0600`, never archived | Per-org (or per-user, scoped) model-provider credentials — see §3. Never exported in archives (decision in `01`, §7). |
 | `model_aliases` | `config.yaml` | User-defined short names → provider + model + optional custom `base_url`. |
 | `task_graphs` / `task_nodes` | SQLite | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
@@ -320,17 +328,17 @@ unresolved for the user to supply.
    sticky-session complexity, which matters given the hosted
    multi-tenant commitment (decision #1). WebSocket stays an option
    later only if something needs true bidirectional push.
+5. **Hosted SQLite topology and filesystem semantics need validation.**
+   The per-org file+SQLite model is resolved for v1, but before
+   hosted multi-replica operation we must test WAL/locking and atomic
+   file replacement on the actual storage backend, then define org-to-
+   process ownership/routing and backup isolation. Until that is proven,
+   hosted deployment must use a topology with one owning writer process
+   per org; don't promise arbitrary shared-filesystem concurrency.
 
 ## 10. Suggested Next Documents
 
-- `03-data-model.md` — full schema for the files+SQLite hybrid,
-  migrations strategy for the SQLite half, the `WorkerAdapter` Go
-  interface in full (adapters only — no native-runtime concerns yet).
-- `05-archive-format-spec.md` — full `.gnx` spec.
-- `06-ui-ux-web.md` — React information architecture.
-- `07-ui-ux-flutter.md` — shared Flutter app structure for mobile +
-  desktop, adaptive layout strategy.
-- `08-roadmap.md` — phased milestones; this is where v1's adapters-only
-  scope and v2's native-runtime scope get laid out as actual phases.
-- `04-native-runtime.md` — deliberately out of the v1 sequence; revisit
-  when v2 scoping starts (§5).
+The v1 planning set is now present: `03-data-model.md`,
+`05-archive-format-spec.md`, `06-ui-ux-web.md`,
+`07-ui-ux-flutter.md`, and `08-roadmap.md`. Revisit `04-native-runtime.md`
+when v2 scope starts (§5).

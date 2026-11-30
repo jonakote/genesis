@@ -174,7 +174,7 @@ store for v1. What the audit log and task nodes actually capture is
 `audit_log.details_json` / `task_nodes.checkpoint_json`, not file
 contents. A real artifact blob store (for a v2 native runtime that
 might produce outputs with no external repo to live in) is deferred,
-tracked in §6.2.
+tracked in §5.2.
 
 ## 6. Format-Version Compatibility
 
@@ -212,3 +212,10 @@ its own error path.
    task-graph list and audit trail, which is more useful than hiding
    it, since it's a durable record of what the import needed cleanup
    for.
+4. **Archive import hardening needs a threat model before implementation.**
+   The `.gnx` spec uses ZIP; implementation must defend against path
+   traversal/zip-slip, symlink entries, decompression bombs, oversized
+   manifests/records, duplicate paths, and malformed JSON before writing
+   anything to an org tree. Define limits and validate the entire archive
+   in a staging area before applying imports; unresolved safety policy
+   details are not permission to extract directly into the live org dir.

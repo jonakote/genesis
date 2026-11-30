@@ -4,9 +4,10 @@
 > §1a (files + embedded SQLite hybrid, one directory tree per org) and
 > the adapters-only v1 scope (§5 there). This doc makes both halves of
 > the hybrid concrete: the actual SQLite schema, the actual file
-> formats, and the `WorkerAdapter` Go interface in full. All 3 open
-> questions from this pass are resolved (§5) except the event-payload
-> versioning question, which stays open pending UI work.
+> formats, and the `WorkerAdapter` Go interface in full. The event
+> payload contract was resolved in `06-ui-ux-web.md` §4; memory drift
+> handling is resolved below. One production security decision remains
+> open: credential encryption at rest (see §5, item 4).
 
 ## 1. Per-Org Layout (concrete)
 
@@ -278,7 +279,12 @@ memory:
 
 One file per credential, `0600`, forced via the same `mode` parameter
 Hermes's `atomic_write_text` exposes for exactly this case. Never
-walked by the archive exporter (`02` §3.3, §9.1).
+walked by the archive exporter (`02` §3.3, §9.1). **This is filesystem
+permission hardening, not encryption at rest**: anyone with access to
+the Genesis process account or a readable backup can access the secret.
+Hosted deployment must protect the process account and backup target;
+whether Genesis also needs envelope encryption/KMS-backed credential
+storage is an explicit security design question before production use.
 
 ## 4. The `WorkerAdapter` Interface (Go, v1 scope — adapters only)
 
@@ -399,3 +405,8 @@ graph API every other worker type's events flow through).
    what `messages_fts`/`audit_log_fts` need — works out of the box;
    custom tokenizers (relevant only for non-whitespace-delimited
    languages) would need extra ABI work later but aren't a v1 concern.
+4. **Credential encryption at rest** — `0600` protects against other
+   host users, not against the Genesis process account or readable
+   backups. Before hosted production, decide whether deployment-level
+   secret management is sufficient or credentials need envelope
+   encryption/KMS-backed storage, including key rotation and recovery.
