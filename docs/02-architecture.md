@@ -5,8 +5,9 @@
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
 > multi-org schema from day one, self-host + hosted). Storage is
 > resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
-> All 4 of §9's open questions are now resolved — v1 is **adapters-only**
-> (§5): no native agent runtime, no ACP server, until v2.
+> 3 of §9's 4 questions are resolved; v1 is **adapters-only** (§5): no
+> native agent runtime, no ACP server, until v2. One question remains
+> open — the hosted-mode backup/snapshot strategy (§9.1).
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
