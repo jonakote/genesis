@@ -44,11 +44,10 @@ foundation everything else is graded against.
   IDs; no store method can access another org's directory/database.
 - Corrupt-database handling quarantines the damaged DB without crossing
   org boundaries or silently accepting partial data.
-- Credential persistence is not implemented until the envelope-encryption
-  implementation profile in `03` §5 item 4 (algorithm/library, key
-  provider, rotation, backup/restore, and recovery) is specified. M0 may
-  establish interfaces, but must not introduce plaintext-at-rest storage
-  as a temporary shortcut.
+- Credential persistence is not implemented until the envelope described
+  in `03` §3.6 has passing tests for key-provider access, rotation,
+  backup/restore, and key loss/recovery. M0 may establish interfaces, but
+  must not introduce plaintext-at-rest storage as a temporary shortcut.
 
 ### M1 — Org/auth scaffolding (minimal)
 Single-org-UI-but-multi-org-schema (`01` decision #3) means the schema
@@ -58,31 +57,46 @@ a real org ID on every row written in M2+.
 
 ### M2 — `WorkerAdapter` + one real CLI adapter end-to-end
 Build the interface (`03` §4) and **one** concrete adapter — CLI,
-Claude Code via subprocess (resolved §6.1 — the first
-proven adapter, not a placeholder choice). **Before committing to the
-interface, run a throwaway compatibility spike** against the current
-supported Claude Code CLI: verify non-interactive invocation (`-p`),
-structured event parsing (`--output-format stream-json` with the required
-verbosity/partial-message flags), stdin/stdout/stderr separation, exit
-codes, cancellation/stop behavior, auth availability without capturing
-secrets, session ID capture/resume, and whether repeated `Send` calls
-can be supported as one live session or require a documented
-process-per-turn design. Use a disposable project and least-privilege
-tool permissions; do not include credentials in logs. Official CLI docs
-currently document print mode, JSON/stream-JSON output, and stream-JSON
-input; verify the exact flags against the version tested:
-[CLI reference](https://code.claude.com/docs/en/cli-reference),
-[programmatic/headless use](https://code.claude.com/docs/en/headless).
+Claude Code via subprocess (resolved §6.1). Local verification on this
+machine: `claude --version` reports `2.1.333`; `claude --help` exposes
+`-p`, stream-JSON input/output, partial-message streaming, `--resume`,
+`--max-budget-usd`, explicit tool allowlists, and permission modes. The
+[official CLI reference](https://code.claude.com/docs/en/cli-reference)
+and [headless-use guide](https://code.claude.com/docs/en/headless) confirm
+that print mode exits after a run, supports real-time stream-JSON input
+and newline-delimited stream-JSON output, and can resume a session by ID.
+Therefore the v1 adapter should use a **process-per-turn** design: send
+one user turn to `claude -p`, persist the returned session ID, and invoke
+`claude -p --resume <id>` for the next turn; stream events for that turn
+and terminate the subprocess on cancellation. Do not make `WorkerAdapter`
+depend on one permanently live CLI process.
+
+**Pre-implementation compatibility test remains required** against the
+minimum supported CLI version: verify the exact stream-JSON input schema,
+turn completion/final-result event ordering, resume with Genesis's
+controlled working directory, non-zero exits, cancellation and child
+process cleanup, auth detection without reading/scraping the user's CLI
+credential store, per-org config/state isolation, and whether agent tool
+children can read API credentials from the environment. If they can, do
+not inject Genesis-managed credentials; require user-managed local auth or
+provide an isolated proxy/sandbox before hosted use. Verify tool-permission
+behavior. `-p` skips the workspace trust dialog and per-server approval,
+and may execute project-configured hooks/MCP unless auto-discovery is
+disabled. The adapter must use `--bare` or an equally restrictive,
+verified config policy; never silently run unreviewed project hooks or MCP
+servers. Tests must use a disposable trusted directory and an explicit
+minimal tool allowlist (or no tools). Treat CLI-reported cost
+caps as estimates, not a hard billing guarantee; Genesis's own budget
+policy is the control-plane limit. No model invocation was run while
+planning because it could incur user billing; only local version/help
+and public docs were inspected. The adapter must declare its tested CLI
+version range and fail clearly for unsupported versions.
 
 Prove the whole pipe:
 `Start`→`Send`→`Stream` events→`Stop`, persisted to `sessions`/
-`messages` (`03` §2.1). If the spike shows the interface's persistent
-`Send` semantics cannot be implemented cleanly, revise `WorkerAdapter`
-before M2 production work rather than hiding an incompatible one-shot
-process model behind it. This is the single highest-risk unknown in the
-whole v1 scope — get it working with one adapter before building a
-second, rather than designing both CLI and ACP adapters in parallel
-against an unproven interface.
+`messages` (`03` §2.1). If the spike contradicts these documented
+semantics, revise `WorkerAdapter` before M2 production work. Claude Code
+is the first adapter proof; add a second CLI later to validate portability.
 
 ### M3 — Task graph service (linear only)
 `task_graphs`/`task_nodes` CRUD + execution for the simplest case:
@@ -92,11 +106,14 @@ adapter from M2.
 
 ### M4 — Minimal web UI
 Login, worker list, start a session with the CLI adapter, watch a
-linear task graph run, see messages stream in. This is the first point
-a human can actually use Genesis for something real, even in a very
-narrow slice — intentionally prioritized over adding more backend
-node types first, so there's a working product to build on instead of
-only growing invisible backend capability.
+linear task graph run, see messages stream in. The initial CLI-worker
+flow is **self-host/local-development only**. Do not enable hosted
+multi-tenant worker execution until M9's per-org provider proxy/auth
+isolation is implemented and the M2 tool-child credential exposure test
+passes; the hosted admin UI may be developed earlier without enabling
+worker launches. This is the first point a local human can use Genesis
+for something real, even in a narrow slice — intentionally prioritized
+over adding more backend node types first.
 
 ### M5 — Second adapter type: ACP
 Now that CLI adapter + task graph + UI have all been proven against
@@ -137,8 +154,12 @@ not a hardcoded key) and (b) the OpenAI-compatible proxy mode (Hermes
 Genesis-managed credentials without Genesis running the inference
 loop itself. The *full* Hermes-parity provider catalog (every API-key
 and OAuth-device-code provider) is still a v1 target per `01` §4.2 —
-just note it's serving adapter configuration and proxying in v1, not
-yet feeding a native agent loop.
+not yet feeding a native agent loop. The proxy must issue task-scoped,
+short-lived auth handles (not reusable provider keys) to adapter processes,
+apply org/model/budget policy server-side, and avoid exposing provider
+credentials to tool children. If the selected CLI cannot use this safely,
+hosted worker launch stays disabled until a sandboxed credential boundary
+is demonstrated.
 
 ### M10 — Archive export/import
 The `.gnx` format in full (`05`): export, import with the Import
@@ -149,19 +170,19 @@ building the exporter against a schema still in flux earlier would
 mean rewriting it repeatedly.
 
 ### M11 — Hardening pass
-Multi-tenant load testing (hosted mode, `01` decision #1), the
-scheduled-backup mechanism (`02` §9.1) actually running on a cadence,
-audit-log FTS5 search surfaced in the UI, and budget enforcement tested
-under real concurrent worker load. Before claiming hosted multi-replica
-support, run topology-specific tests on the actual supported
-filesystem/backend: WAL readers/writers, lock behavior, atomic
-replacement, crash recovery, per-org process ownership/routing, and
-backup/restore isolation under concurrent org activity. Until these
-pass, hosted deployments must retain the one-owning-writer-process-per-
-org topology from `02` §1a/§9.5. No load-test result on local disk may be
-extrapolated to arbitrary network filesystems. This is where "v1"
-becomes something safe to put real orgs' real work through, not just a
-demo.
+Run multi-tenant load tests on the **single-node hosted v1 topology**
+(`02` §1a/§8): one active `genesisd` instance, local POSIX org storage,
+vertical scaling only. Exercise WAL read/write/checkpoint behavior,
+locking, atomic replacement, fsync and crash recovery on the chosen
+platform; run backup/restore isolation tests under concurrent org
+activity; test archive size/ratio/entry/record boundaries and journal
+recovery; exercise audit-log FTS5 search and budget enforcement; execute
+scheduled `.gnx` backup cadence and verify import recovery. Do not test or
+advertise shared-NFS/SMB WAL or active-active
+multi-host access as supported: SQLite documents that WAL requires all
+processes on the same host and does not work over a network filesystem
+([WAL](https://sqlite.org/wal.html), [network use](https://sqlite.org/useovernet.html)).
+Horizontal/HA scaling requires a separate design or client-server store.
 
 ## 3. v2 Scope (native runtime + ACP server + mobile)
 

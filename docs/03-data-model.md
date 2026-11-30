@@ -7,16 +7,16 @@
 > formats, and the `WorkerAdapter` Go interface in full. The event
 > payload contract was resolved in `06-ui-ux-web.md` §4; memory drift
 > handling is resolved below. The credential-protection direction is
-> resolved in §5, item 4: envelope encryption with an external key
-> manager; algorithm, rotation, and recovery details remain pre-release
-> design gates.
+> resolved in §5, item 4: AES-256-GCM envelope encryption with an
+> external key manager; KMS-adapter selection and verification of key
+> rotation/recovery remain implementation gates.
 
 ## 1. Per-Org Layout (concrete)
 
 ```
 genesis-home/orgs/<org_id>/
 ├── config.yaml
-├── credentials/                  # 0600, one file per provider credential, never archived
+├── credentials/                  # encrypted envelope files, 0600, never archived
 │   └── <provider_slug>-<cred_id>.yaml
 ├── memory/
 │   ├── org.md                    # org-wide memory
@@ -279,14 +279,73 @@ memory:
 
 ### 3.6 Credentials (`credentials/<provider_slug>-<cred_id>.yaml`)
 
-One file per credential, `0600`, forced via the same `mode` parameter
-Hermes's `atomic_write_text` exposes for exactly this case. Never
-walked by the archive exporter (`02` §3.3, §9.1). **This is filesystem
-permission hardening, not encryption at rest**: anyone with access to
-the Genesis process account or a readable backup can access the secret.
-Hosted deployment must protect the process account and backup target;
-whether Genesis also needs envelope encryption/KMS-backed credential
-storage is an explicit security design question before production use.
+One file per credential, written atomically with mode `0600`, never
+included in `.gnx` exports or scheduled `.gnx` backups. File contents
+are a versioned encrypted envelope, not plaintext YAML:
+
+```yaml
+format_version: 1
+aead: AES-256-GCM
+nonce: <base64>
+ciphertext: <base64>
+wrapped_data_key: <base64>
+key_provider: <provider-slug>
+key_id: <opaque-key-reference>
+aad_version: 1
+```
+
+Implementation contract:
+
+```go
+type KeyProvider interface {
+    WrapDataKey(ctx context.Context, plaintextKey []byte, context map[string]string) (
+        wrappedKey []byte, keyID string, err error)
+    UnwrapDataKey(ctx context.Context, keyID string, wrappedKey []byte, context map[string]string) (
+        plaintextKey []byte, err error)
+}
+```
+
+The `context` binds KMS operations to org/credential identity where the
+provider supports authenticated encryption context; local AES-GCM AAD
+binding is still mandatory even if the provider lacks that capability.
+
+- Generate a fresh cryptographically random 256-bit data-encryption key
+  per credential value using the OS-backed secure random source; encrypt
+  the value with AES-256-GCM and a fresh 96-bit nonce. Replace/update a
+  credential by generating a new data key and nonce, not reusing a
+  nonce/key pair. Use a vetted Go crypto/KMS library; do not implement
+  cryptographic primitives.
+- Wrap the data key through a `KeyProvider` interface backed by an
+  external KMS/secret-management system; persist only the wrapped key,
+  opaque key reference, nonce, and ciphertext. Never store the plaintext
+  data key or master key beside the credential file. Hosted deployments
+  must use a managed KMS identity with least-privilege permissions.
+  Self-hosted operators must configure a supported external key provider;
+  if unavailable, credential persistence fails closed rather than
+  falling back to plaintext.
+- Bind AES-GCM additional authenticated data (AAD) to immutable context
+  such as org ID, credential ID, provider slug, and envelope version.
+  This prevents ciphertext/envelope substitution across tenants or
+  credential records. Validate the binding before exposing plaintext.
+- Decrypt only on an authorized use path, keep plaintext in memory only
+  as long as necessary, and never include it in logs, errors, archives,
+  task messages, ordinary API responses, or diagnostic dumps. `0600`
+  remains defense in depth, not a substitute for encryption.
+- Store envelope/key version metadata so keys can rotate. Rotation of a
+  KMS wrapping key must permit rewrapping the data key without exposing
+  credential plaintext; algorithm migrations use a versioned, staged
+  rewrite. If the external KMS is unavailable or the key is lost, fail
+  closed and require key recovery or credential re-entry—never overwrite
+  an unreadable envelope.
+- `.gnx` archives and scheduled `.gnx` backups continue to exclude
+  credential files. The encryption key is external and is never exported.
+  Restoring an org therefore requires credentials to be re-entered or
+  relinked, as already specified in `02` §9.1.
+
+The AES-256-GCM + wrapped data-key envelope follows standard authenticated
+encryption and envelope-encryption patterns; see [AWS KMS cryptography
+essentials](https://docs.aws.amazon.com/kms/latest/developerguide/kms-cryptography.html)
+and OWASP's [Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html).
 
 ## 4. The `WorkerAdapter` Interface (Go, v1 scope — adapters only)
 
@@ -343,11 +402,50 @@ type WorkerAdapter interface {
 ### 4.1 CLI adapter config shape
 
 ```json
-{ "command": "claude", "args": ["--print"], "working_dir": "/path/to/project" }
+{
+  "command": "claude",
+  "args": [],
+  "working_dir": "/path/to/project",
+  "protocol": "claude-code-stream-json",
+  "cli_session_id": null
+}
 ```
-Spawns the subprocess, writes `Send` content to stdin, parses stdout
-into `Event`s (best-effort structured parsing where the CLI supports
-it, raw-token streaming otherwise).
+
+For the Claude Code adapter, use the proposed process-per-turn contract
+(subject to the M2 compatibility spike in `08`): each `Send` starts
+`claude -p --input-format stream-json --output-format stream-json --verbose
+--include-partial-messages` in the configured trusted working directory,
+writes one user turn, closes stdin, parses newline-delimited events through
+process exit, records `result` events (which need not be the final stdout
+event), and saves the returned CLI session ID. Later sends use `--resume
+<cli_session_id>` for the same conversation; persist/resume state with the
+Genesis session.
+`Stop` cancels the context and terminates/reaps the subprocess process
+group. Set `CLAUDE_CONFIG_DIR` to an isolated, Genesis-managed per-org
+config/state directory (or a stronger per-worker directory); never reuse
+`~/.claude` shared by the daemon or operator. Do not read/scrape the
+operator's CLI auth store. Use a strict child-environment allowlist and
+redact secrets
+from stdout/stderr diagnostics. The worker can execute tools in its
+assigned directory, so its process and configuration are a tenant boundary:
+verify another org's CLI state and credential material cannot be read by
+it. If API credentials passed to Claude Code are visible to tool children
+(e.g. Bash), do not inject Genesis-managed secrets into that environment;
+use an isolated credential proxy/sandbox or restrict this adapter to
+explicitly user-managed local CLI auth until the risk is solved. `-p`
+skips the workspace trust dialog and per-server approval, and can run
+project-configured hooks/MCP without prompting. Use `--bare` or an
+equally restrictive, verified config policy to prevent unreviewed project
+hooks or MCP servers from executing; test the chosen mode's auth behavior
+as part of M2. The adapter must not run in an untrusted working directory
+and must use explicit least-privilege tool permissions.
+
+The exact stream-JSON schema, terminal event, session resume behavior,
+and process-tree cancellation are implementation tests in `08` §M2; do
+not ship the adapter until those pass against the declared CLI version
+range. Other CLI agents may use different protocols; keep their parser
+and session strategy adapter-specific instead of assuming Claude's
+contract is universal.
 
 ### 4.2 ACP adapter config shape
 
@@ -407,17 +505,13 @@ graph API every other worker type's events flow through).
    what `messages_fts`/`audit_log_fts` need — works out of the box;
    custom tokenizers (relevant only for non-whitespace-delimited
    languages) would need extra ABI work later but aren't a v1 concern.
-4. **Credential protection at rest — resolved: envelope encryption with
-   external key management.** `0600` is only a host-user boundary; it
-   does not protect readable backups or the Genesis process account.
-   Encrypt each stored credential with an authenticated data-encryption
-   key; wrap that key with an external master key (cloud KMS for hosted,
-   operator-supplied external key manager/secret store for self-hosted).
-   Keep key material outside the org data directory; do not fall back to
-   plaintext files. Before credential persistence ships, specify and
-   test the exact algorithm/library, key rotation, backup/restore, key
-   loss/recovery, and authorization/audit behavior. Alternative
-   reference-only external secret storage remains possible for
-   deployments that require Genesis never to retain credential values.
-   This follows OWASP's guidance not to store encryption keys beside the
-   secrets they protect ([Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)).
+4. **Credential at-rest design — resolved:** use a per-credential random
+   256-bit AES-GCM data key, a fresh 96-bit nonce, and an external
+   `KeyProvider` to wrap/unwrap the data key; bind AAD to org/credential/
+   provider/version identity. Store only ciphertext, nonce, wrapped data
+   key, provider/key references, and format versions in a `0600` envelope
+   file (§3.6). Hosted uses a managed KMS identity; self-hosted configures
+   an external key manager. Rotation rewraps keys; provider/key loss fails
+   closed and requires recovery or credential re-entry. **Implementation
+   gates:** choose supported KMS adapters; test rotation, backup/restore,
+   key loss, ACLs, and no-secret logging; fail closed when KMS unavailable.

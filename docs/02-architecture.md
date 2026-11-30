@@ -5,8 +5,8 @@
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
 > multi-org schema from day one, self-host + hosted). Storage is
 > resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
-> 4 of §9's first-pass decisions are resolved; §9.5 records a
-> remaining hosted-storage validation constraint. v1 is **adapters-only**
+> Hosted v1 is single-node on local POSIX storage (§9.5); validate the
+> chosen backend before launch. v1 is **adapters-only**
 > (§5): no native agent runtime, no ACP server, until v2.
 
 ## 1. Service Decomposition (Go, modular monolith first)
@@ -91,17 +91,17 @@ that line rather than copying the word "files" too literally:
           └── archives/          # exported/imported .gnx snapshots
   ```
 - **Hosted mode is the same logical layout, many times over** — one
-  `orgs/<org_id>/` tree per tenant. This does **not** imply every
-  service replica may open every org's SQLite file concurrently: WAL
-  and file locking must be validated against the actual filesystem and
-  deployment topology before horizontal replicas are promised. Until
-  that validation, route each org's writes to one owning engine process
-  (or use a supported shared-storage/locking design); do not assume
-  SQLite WAL on arbitrary network storage is safe. File permissions
-  (`0600`) protect secrets from other host users, **not** from the
-  Genesis process itself — hosted tenant isolation must be enforced in
-  authorization and org-scoped store access, and backups/logs must not
-  cross org boundaries.
+  `orgs/<org_id>/` tree per tenant. The v1 deployment is single-node:
+  one active `genesisd` instance owns the org-data root on a local POSIX
+  filesystem; validate locking, atomic rename, and fsync behavior on the
+  selected hosted platform before release.
+  SQLite WAL databases are never opened from multiple hosts and never
+  placed on NFS/SMB/shared network filesystems. V1 scales vertically;
+  active-active/horizontal storage sharing is not supported. Any later
+  multi-node design must use a proven single-owner routing protocol with
+  same-host storage, or replace the file/SQLite store with a supported
+  client-server database. Hosted tenant isolation still depends on
+  authorization and org-scoped store access, not file mode alone.
 
 ## 2. Core Data Model (sketch — full schema is its own doc later)
 
@@ -112,7 +112,7 @@ each row notes which half of the hybrid actually holds it.
 |---|---|---|
 | `orgs`, `users`, `memberships` | files (`config.yaml` + an org index) | Multi-tenant identity + RBAC roles. |
 | `workers` | SQLite | Any registered v1 agent: `kind='adapter'`, `adapter_type` (`cli`/`acp`/`human`), config, org-scoped permissions. Native workers and any MCP-specific worker type are deferred/not in v1. |
-| `provider_credentials` | files, `0600`, never archived | Per-org (or per-user, scoped) model-provider credentials — see §3. Never exported in archives (decision in `01`, §7). |
+| `provider_credentials` | encrypted envelope files (`0600`), never archived | Per-org (or per-user, scoped) model-provider credentials; AES-256-GCM data encryption with an external KMS/key provider — see `03` §3.6. Never exported in archives (decision in `01`, §7). |
 | `model_aliases` | `config.yaml` | User-defined short names → provider + model + optional custom `base_url`. |
 | `task_graphs` / `task_nodes` | SQLite | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
 | `specs` | files (`specs/`) | Kiro-style `requirements` / `design` / `tasks` documents attached to a spec-type node — markdown, human-editable, like the rest of the files half. |
@@ -281,11 +281,15 @@ unresolved for the user to supply.
   no second container to run. One org directory under `genesis-home/`,
   no billing/tenant-isolation UI surfaced (even though the layout
   already supports more than one).
-- **Hosted:** same binary, same per-org directory layout, just many of
-  them on shared storage; add billing, usage metering, and admin
-  tooling as hosted-only concerns layered over the same core. Backups
-  are handled by the scheduled `.gnx`-export mechanism in §9.1, not a
-  separate system.
+- **Hosted v1:** same binary and per-org layout, but one active
+  `genesisd` deployment on one host with the org-data root on that host's
+  local POSIX filesystem. V1 is vertically scaled and single-node;
+  active-active and shared network filesystems are unsupported. Use the
+  same `.gnx` scheduled backup mechanism (§9.1) and off-host object
+  storage for disaster recovery. A failover process may start only after
+  the prior owner is stopped and the storage is safely reattached; never
+  mount a WAL database for concurrent access from another host. HA and
+  horizontal scale require a separate design/release gate.
 
 ## 9. Open Questions From This Pass
 
@@ -328,24 +332,31 @@ unresolved for the user to supply.
    sticky-session complexity, which matters given the hosted
    multi-tenant commitment (decision #1). WebSocket stays an option
    later only if something needs true bidirectional push.
-5. **Hosted SQLite topology and filesystem semantics need validation.**
-   The per-org file+SQLite model is resolved for v1, but before
-   hosted multi-replica operation we must test WAL/locking and atomic
-   file replacement on the actual storage backend, then define org-to-
-   process ownership/routing and backup isolation. Until that is proven,
-   hosted deployment must use a topology with one owning writer process
-   per org; don't promise arbitrary shared-filesystem concurrency.
+5. **Hosted SQLite topology — v1 policy resolved; target validation gate.**
+   V1 is a single active `genesisd` instance on one host, with SQLite WAL
+   and org files on that host's local POSIX filesystem. No concurrent
+   cross-host access or shared NFS/SMB filesystem is supported. Validate
+   lock, atomic-rename, fsync, backup/restore, and failover-stop-before-
+   start behavior on the chosen hosted platform before launch. The official
+   [SQLite WAL documentation](https://sqlite.org/wal.html) says WAL requires
+   all database processes on the same host and does not work over network
+   filesystems; [SQLite's network-filesystem guidance](https://sqlite.org/useovernet.html)
+   warns that locking/sync behavior varies. Horizontal/active-active scale
+   requires a separate design or a client-server database.
 
 ## 10. Current Planning Set and Deferred Work
 
 The v1 planning set is indexed in the repository `README.md`, including
 `09-context-efficiency-and-learning.md`. The architecture and data model
-remain planning baselines, not proof of production readiness. Credential
-encryption direction is resolved in `03-data-model.md` §5, but credential
-persistence remains gated on the algorithm/key-rotation/recovery design.
-Validate per-org SQLite/filesystem semantics before hosted multi-replica
-operation (§9.5). The adapter feasibility spike and M0 acceptance checks
-are listed in `08-roadmap.md`.
+remain planning baselines, not proof of production readiness. The
+credential envelope is specified in `03-data-model.md` §3.6 and its
+at-rest decision/gates are summarized in §5. Credential persistence
+remains gated on implementation tests for wrapping-key access, rotation,
+backup/restore, and recovery. Validate the local-filesystem
+contract on the chosen hosted platform before launch; multi-node/active-
+active operation is outside v1 and requires a separate storage design.
+The adapter feasibility spike and M0 acceptance checks are listed in
+`08-roadmap.md`.
 
 Revisit `04-native-runtime.md` only when v2 scope begins (§5); native
 runtime design is intentionally not a v1 prerequisite. This remains

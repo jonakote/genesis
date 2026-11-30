@@ -215,14 +215,37 @@ corruption or mismatch; they do not authenticate the source or make an
 untrusted archive safe. Archive content remains untrusted input and is
 never executed as part of import.
 
-Numeric defaults should be configurable only within hard ceilings and
-calibrated against representative org/project archives before
-implementation. The v1 archive deliberately excludes large artifact
-blobs, so no unbounded member is needed. Enforce both a compression-ratio
-limit and absolute expanded-byte limits; the ratio is an additional
-signal, not a substitute for the absolute cap. These controls address
-ZIP Slip, symlink, duplicate-entry, malformed-input, and decompression-
-bomb risks described in the [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+**Initial v1 limits** (operators may lower/raise defaults only up to the
+non-configurable hard ceiling; calibrate defaults against representative
+archives before implementation freezes them):
+
+| Resource | Default | Hard ceiling |
+|---|---:|---:|
+| Compressed archive | 512 MiB | 2 GiB |
+| Total streamed expanded bytes | 2 GiB | 8 GiB |
+| Entry count | 20,000 | 100,000 |
+| Single expanded entry | 256 MiB | 2 GiB |
+| `manifest.json` | 2 MiB | 16 MiB |
+| JSONL record | 8 MiB | 64 MiB |
+| Per-entry compression ratio | 200:1 | 1,000:1 |
+
+Archive export uses the same hard ceilings. If export content would exceed
+a configured limit, fail the export with a clear reason and leave no
+partial archive marked valid; users may reduce scope/configure within the
+hard ceiling and retry. Restore of any produced archive must remain within
+the import ceilings.
+
+The total expanded-byte and single-entry caps are the primary resource
+bounds; ratio limits add defense-in-depth and may be tuned downward if
+real archives allow. Enforce limits while streaming, reserve/check
+staging disk space before extraction, use bounded-memory parsing, and
+permit only one active import per instance in v1. The archive format
+excludes large artifact blobs, so no unbounded file is required. Before
+release, fixture tests must cover each default and hard-ceiling boundary,
+including near-limit compressed inputs and highly compressible data.
+
+These controls address ZIP Slip, symlink, duplicate-entry, malformed-input,
+and decompression-bomb risks described in the [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 and [OWASP WSTG archive traversal tests](https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic/09-Upload_of_Malicious_Files).
 
 ## 6. Format-Version Compatibility
