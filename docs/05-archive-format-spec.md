@@ -5,6 +5,10 @@
 > secrets-excluded, partial export) and `03-data-model.md` §1-§2 (the
 > concrete per-org file layout and SQLite schema this format actually
 > has to serialize). This doc replaces the sketch with the real shape.
+> Import is best-effort: unresolved items (collisions, mismatched
+> versions, held-back entries) become a reviewable "Import Review"
+> task graph rather than failing the whole import or getting silently
+> guessed at — agent-proposed, human-approved, never auto-applied.
 
 ## 1. Container
 
@@ -93,23 +97,35 @@ code path that can emit a secret — this is enforced by construction
 - **`org`** — one org's full directory tree + its `state.db` contents.
 - **`project`** — one project within an org (Paperclip's "Ready-Made
   Teams" use case: share a reusable setup without exporting the whole
-  org's knowledge base). **Blocked on a schema gap, see §6.1.**
+  org's knowledge base). Filters `task_graphs`/`task_nodes` by
+  `project_slug` (`03`'s schema fix, below). **Resolved:** a project
+  export includes org-level memory/skills/steering **by default**
+  (the project likely depends on shared context, and a template
+  that's silently missing it is a worse failure mode than one that's
+  slightly broader than strictly necessary) — but the export flow
+  exposes an explicit toggle (`include_org_level: bool` in the export
+  request, recorded in `manifest.json`) to go strict project-only when
+  the user wants a narrower share. Not hardcoded either way.
 
 ## 5. Import Semantics
 
 Import is **additive, never overwriting**, matching the project's
 earlier stance on memory-file drift (`03` §5.2 — refuse-and-surface,
-never silently merge or clobber):
+never silently merge or clobber) — and **best-effort**: everything
+that maps cleanly is imported immediately; anything that doesn't
+(name collisions, unresolved credentials, a format-version mismatch on
+a specific field, a memory file that would overflow the target's char
+budget) is never silently dropped or silently guessed at — it becomes
+a reviewable task, not an error that kills the whole import:
 
 - Every imported entity gets a **newly minted ID** in the target org;
   internal references (e.g. `task_nodes.worker_id`) are rewritten to
   the new IDs during import, not reused from the source archive.
 - **Memory files are replayed through the normal memory-write path**
   (one `add` operation per entry), not bulk-copied over the target's
-  existing file — this means an import that would overflow the
-  target's char budget fails loudly with the same "trim first" error a
-  live write would give, instead of silently truncating or doubling
-  the file size unexpectedly.
+  existing file. An entry that would overflow the target's char budget
+  doesn't fail the whole import — it's held back and added to the
+  Import Review graph (§5.1) instead.
 - **Skills, specs, steering docs** are copied as new directories
   (`<slug>-imported-<n>` on a name collision) rather than overwriting
   an existing skill of the same name — an admin can review and merge
@@ -121,7 +137,28 @@ never silently merge or clobber):
   the kind of silent, unverified linking the secrets policy exists to
   prevent.
 
-### 5.1 Artifacts: deliberately not a blob store in v1
+### 5.1 Unresolved items become a real task graph, not an import wizard
+
+Every import run that produces anything it couldn't cleanly map spins
+up a dedicated **"Import Review" task graph** in the target org — one
+`human_approval` node per unresolved item (a skill collision, an
+unresolved credential, a held-back memory entry, a field that didn't
+map across a `format_version` difference). This reuses the task-graph/
+approval machinery that already exists rather than building a
+separate one-off review UI just for imports.
+
+**Agent-assisted review is supported but never auto-applies.** A
+worker can optionally be assigned to any of these nodes to *propose* a
+resolution — e.g. "these two skills look functionally identical,
+suggest merging the imported one into the existing one" — but the
+node still requires human approval before anything is actually
+applied. This keeps import consistent with the project's standing
+anti-silent-merge principle (`03` §5.2): an agent's judgment call on
+an ambiguous merge is exactly the kind of decision that gets a
+proposal and an approval gate, never a silent auto-apply, same as
+every other human-approval node in the system.
+
+## 5.2 Artifacts: deliberately not a blob store in v1
 
 `01`'s original sketch described an `artifacts/` directory holding
 "files/documents produced by workers." Checked against the actual v1
@@ -137,25 +174,32 @@ contents. A real artifact blob store (for a v2 native runtime that
 might produce outputs with no external repo to live in) is deferred,
 tracked in §6.2.
 
-## 6. Open Questions From This Pass
+## 6. Format-Version Compatibility
 
-1. **Project-scoped export — schema gap fixed this pass.** `03`'s
-   `task_graphs` now carries a `project_slug` column (matching the
-   `memory/project-<slug>.md` / `steering/<slug>.md` naming convention
-   that already existed informally), so `project`-scope export can
-   filter `task_graphs`/`task_nodes` by it directly. Still not fully
-   specified: the exact filter query across every table in §1's
-   layout (e.g. does a project export pull in org-level memory too, or
-   only `memory/project-<slug>.md`?) — left for the first real
-   implementation pass, not resolved here.
-2. **Artifact blob storage is out of scope for v1, by design** (§5.1),
+**Resolved:** best-effort, same philosophy as import generally (§5) —
+never a hard reject. On a `format_version` mismatch, the importer maps
+every field it recognizes normally; anything it can't map (a field
+added in a newer format version, a field renamed/removed since an
+older one) becomes its own node in the same Import Review graph (§5.1)
+rather than failing the whole import. A version mismatch is just
+another category of "couldn't map cleanly," not a special case with
+its own error path.
+
+## 7. Open Questions From This Pass
+
+1. **Exact per-table filter query for `project`-scope export** — §4
+   resolved the *policy* (org-level knowledge included by default,
+   toggle to go strict), but the precise filter across every table in
+   §1's layout isn't written out field-by-field yet (e.g. does
+   `audit_log` get filtered by the task nodes it references, or does
+   a project export always carry the full org-level audit log?) — left
+   for the first real implementation pass.
+2. **Artifact blob storage is out of scope for v1, by design** (§5.2),
    but will need its own design once the v2 native runtime exists and
    might produce outputs with nowhere external to live — not urgent
    now, flagged so it isn't forgotten later.
-3. **Format-version compatibility policy isn't written yet** — the
-   manifest carries `format_version` (§2) but there's no stated rule
-   for what Genesis does when importing a `.gnx` with an older or
-   newer `format_version` than the running instance supports (hard
-   reject vs. best-effort upgrade path vs. partial import with
-   warnings). Needs a decision once there's more than one format
-   version to actually test against.
+3. **Import Review graph lifecycle isn't specified** — §5.1 says
+   unresolved items become `human_approval` nodes in a dedicated
+   graph, but what happens to that graph once every node is resolved
+   (archived? deleted? kept as a permanent audit record of what the
+   import needed cleanup?) isn't decided.
