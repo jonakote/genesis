@@ -65,7 +65,10 @@ deliberate scope cut, not an oversight carried over from `01`'s sketch.
     "task_graphs": 2,
     "memory_files": 6,
     "skills": 3,
-    "sessions": 11
+    "sessions": 11,
+    "files": [
+      { "path": "org/org.yaml", "size_bytes": 2048, "sha256": "..." }
+    ]
   }
 }
 ```
@@ -176,6 +179,52 @@ contents. A real artifact blob store (for a v2 native runtime that
 might produce outputs with no external repo to live in) is deferred,
 tracked in §5.2.
 
+Every import runs through a bounded, staged validation pipeline before
+mutating the live org:
+
+1. Enforce configured limits for compressed archive bytes, cumulative
+   expanded bytes, entry count, per-entry bytes, manifest/metadata size,
+   and individual JSONL record size. Each configured limit must have an
+   absolute application-level ceiling that operators cannot raise past.
+   Reject integer overflows and declared sizes inconsistent with actual
+   streamed sizes; never trust ZIP central-directory sizes alone.
+2. Accept only supported regular-file entries and documented ZIP methods.
+   Reject encrypted entries, symlinks, non-regular file types, duplicate
+   normalized paths, absolute paths, drive-letter paths, NULs, and any
+   path that escapes the staging root after canonicalization. Enforce
+   limits while streaming, not just by pre-scanning metadata.
+3. Parse the complete manifest and every record with strict schema and
+   size bounds; verify the inventory/checksums before applying any data.
+   Store extracted content in a newly-created, isolated staging area,
+   never directly in the live org tree.
+4. Build and validate the import plan (including references, scope,
+   collisions, and review nodes); only then apply it through the normal
+   transactional store/file-write paths. Before apply begins, validation
+   failures must leave the live org unchanged. Because SQLite rows and
+   filesystem files cannot share one ACID transaction, the apply phase
+   must use a per-org import lock and durable import journal; startup
+   recovery must detect and safely finish or compensate an interrupted
+   import before the org becomes writable. Do not claim cross-store
+   atomicity without proving this protocol. Require authorization and
+   record the import in the audit trail.
+
+`content_inventory.files` records normalized archive path, exact
+uncompressed size, and SHA-256 digest for every file payload. Check the
+path set, counts, sizes, and digests before apply. Digests detect
+corruption or mismatch; they do not authenticate the source or make an
+untrusted archive safe. Archive content remains untrusted input and is
+never executed as part of import.
+
+Numeric defaults should be configurable only within hard ceilings and
+calibrated against representative org/project archives before
+implementation. The v1 archive deliberately excludes large artifact
+blobs, so no unbounded member is needed. Enforce both a compression-ratio
+limit and absolute expanded-byte limits; the ratio is an additional
+signal, not a substitute for the absolute cap. These controls address
+ZIP Slip, symlink, duplicate-entry, malformed-input, and decompression-
+bomb risks described in the [OWASP File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+and [OWASP WSTG archive traversal tests](https://owasp.org/www-project-web-security-testing-guide/latest/4-Web_Application_Security_Testing/10-Business_Logic/09-Upload_of_Malicious_Files).
+
 ## 6. Format-Version Compatibility
 
 **Resolved:** best-effort, same philosophy as import generally (§5) —
@@ -212,10 +261,10 @@ its own error path.
    task-graph list and audit trail, which is more useful than hiding
    it, since it's a durable record of what the import needed cleanup
    for.
-4. **Archive import hardening needs a threat model before implementation.**
-   The `.gnx` spec uses ZIP; implementation must defend against path
-   traversal/zip-slip, symlink entries, decompression bombs, oversized
-   manifests/records, duplicate paths, and malformed JSON before writing
-   anything to an org tree. Define limits and validate the entire archive
-   in a staging area before applying imports; unresolved safety policy
-   details are not permission to extract directly into the live org dir.
+4. **Archive import threat model — resolved at the policy level:** validate
+   the whole archive in bounded staging; enforce configurable limits
+   within hard ceilings; reject traversal/symlinks/duplicates/unsupported
+   entries; check inventory and hashes; and use a journaled per-org apply
+   protocol because DB and files do not share an ACID transaction (§5).
+   Numeric defaults require representative archive fixtures and are a
+   pre-release validation gate, not an open security-policy choice.

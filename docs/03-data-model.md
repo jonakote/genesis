@@ -6,8 +6,10 @@
 > the hybrid concrete: the actual SQLite schema, the actual file
 > formats, and the `WorkerAdapter` Go interface in full. The event
 > payload contract was resolved in `06-ui-ux-web.md` §4; memory drift
-> handling is resolved below. One production security decision remains
-> open: credential encryption at rest (see §5, item 4).
+> handling is resolved below. The credential-protection direction is
+> resolved in §5, item 4: envelope encryption with an external key
+> manager; algorithm, rotation, and recovery details remain pre-release
+> design gates.
 
 ## 1. Per-Org Layout (concrete)
 
@@ -405,8 +407,17 @@ graph API every other worker type's events flow through).
    what `messages_fts`/`audit_log_fts` need — works out of the box;
    custom tokenizers (relevant only for non-whitespace-delimited
    languages) would need extra ABI work later but aren't a v1 concern.
-4. **Credential encryption at rest** — `0600` protects against other
-   host users, not against the Genesis process account or readable
-   backups. Before hosted production, decide whether deployment-level
-   secret management is sufficient or credentials need envelope
-   encryption/KMS-backed storage, including key rotation and recovery.
+4. **Credential protection at rest — resolved: envelope encryption with
+   external key management.** `0600` is only a host-user boundary; it
+   does not protect readable backups or the Genesis process account.
+   Encrypt each stored credential with an authenticated data-encryption
+   key; wrap that key with an external master key (cloud KMS for hosted,
+   operator-supplied external key manager/secret store for self-hosted).
+   Keep key material outside the org data directory; do not fall back to
+   plaintext files. Before credential persistence ships, specify and
+   test the exact algorithm/library, key rotation, backup/restore, key
+   loss/recovery, and authorization/audit behavior. Alternative
+   reference-only external secret storage remains possible for
+   deployments that require Genesis never to retain credential values.
+   This follows OWASP's guidance not to store encryption keys beside the
+   secrets they protect ([Secrets Management Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Secrets_Management_Cheat_Sheet.html)).

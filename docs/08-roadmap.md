@@ -32,6 +32,24 @@ create an org directory and pass a round-trip read/write test on every
 table and file type in `03`'s schema. No API, no UI yet — this is the
 foundation everything else is graded against.
 
+**M0 acceptance gate:**
+- Fresh org creation and migration from an empty database; reopening the
+  org and rerunning migrations is idempotent.
+- CRUD/constraint/foreign-key coverage for every v1 table, plus verified
+  FTS5 create/query behavior and transaction rollback on migration error.
+- File read/write round trips for each planned file type; atomic-write
+  tests cover permissions, replacement, and interrupted-write behavior.
+  Drift detection refuses a stale write and preserves the recovery backup.
+- Two org stores remain isolated even when test fixtures reuse record
+  IDs; no store method can access another org's directory/database.
+- Corrupt-database handling quarantines the damaged DB without crossing
+  org boundaries or silently accepting partial data.
+- Credential persistence is not implemented until the envelope-encryption
+  implementation profile in `03` §5 item 4 (algorithm/library, key
+  provider, rotation, backup/restore, and recovery) is specified. M0 may
+  establish interfaces, but must not introduce plaintext-at-rest storage
+  as a temporary shortcut.
+
 ### M1 — Org/auth scaffolding (minimal)
 Single-org-UI-but-multi-org-schema (`01` decision #3) means the schema
 needs org scoping from M0, but the *auth* can be minimal here — one
@@ -40,12 +58,30 @@ a real org ID on every row written in M2+.
 
 ### M2 — `WorkerAdapter` + one real CLI adapter end-to-end
 Build the interface (`03` §4) and **one** concrete adapter — CLI,
-driving **Claude Code** via subprocess (resolved §6.1 — the first
-proven adapter, not a placeholder choice). Prove the whole pipe:
+Claude Code via subprocess (resolved §6.1 — the first
+proven adapter, not a placeholder choice). **Before committing to the
+interface, run a throwaway compatibility spike** against the current
+supported Claude Code CLI: verify non-interactive invocation (`-p`),
+structured event parsing (`--output-format stream-json` with the required
+verbosity/partial-message flags), stdin/stdout/stderr separation, exit
+codes, cancellation/stop behavior, auth availability without capturing
+secrets, session ID capture/resume, and whether repeated `Send` calls
+can be supported as one live session or require a documented
+process-per-turn design. Use a disposable project and least-privilege
+tool permissions; do not include credentials in logs. Official CLI docs
+currently document print mode, JSON/stream-JSON output, and stream-JSON
+input; verify the exact flags against the version tested:
+[CLI reference](https://code.claude.com/docs/en/cli-reference),
+[programmatic/headless use](https://code.claude.com/docs/en/headless).
+
+Prove the whole pipe:
 `Start`→`Send`→`Stream` events→`Stop`, persisted to `sessions`/
-`messages` (`03` §2.1). This is the single highest-risk unknown in
-the whole v1 scope — get it working with one adapter before building
-a second, rather than designing both CLI and ACP adapters in parallel
+`messages` (`03` §2.1). If the spike shows the interface's persistent
+`Send` semantics cannot be implemented cleanly, revise `WorkerAdapter`
+before M2 production work rather than hiding an incompatible one-shot
+process model behind it. This is the single highest-risk unknown in the
+whole v1 scope — get it working with one adapter before building a
+second, rather than designing both CLI and ACP adapters in parallel
 against an unproven interface.
 
 ### M3 — Task graph service (linear only)
@@ -115,9 +151,17 @@ mean rewriting it repeatedly.
 ### M11 — Hardening pass
 Multi-tenant load testing (hosted mode, `01` decision #1), the
 scheduled-backup mechanism (`02` §9.1) actually running on a cadence,
-audit-log FTS5 search surfaced in the UI, budget enforcement tested
-under real concurrent worker load. This is where "v1" becomes
-something safe to put real orgs' real work through, not just a demo.
+audit-log FTS5 search surfaced in the UI, and budget enforcement tested
+under real concurrent worker load. Before claiming hosted multi-replica
+support, run topology-specific tests on the actual supported
+filesystem/backend: WAL readers/writers, lock behavior, atomic
+replacement, crash recovery, per-org process ownership/routing, and
+backup/restore isolation under concurrent org activity. Until these
+pass, hosted deployments must retain the one-owning-writer-process-per-
+org topology from `02` §1a/§9.5. No load-test result on local disk may be
+extrapolated to arbitrary network filesystems. This is where "v1"
+becomes something safe to put real orgs' real work through, not just a
+demo.
 
 ## 3. v2 Scope (native runtime + ACP server + mobile)
 

@@ -336,9 +336,17 @@ unresolved for the user to supply.
    hosted deployment must use a topology with one owning writer process
    per org; don't promise arbitrary shared-filesystem concurrency.
 
-## 10. Suggested Next Documents
+## 10. Current Planning Set and Deferred Work
 
-The v1 planning set is now present: `03-data-model.md`,
-`05-archive-format-spec.md`, `06-ui-ux-web.md`,
-`07-ui-ux-flutter.md`, and `08-roadmap.md`. Revisit `04-native-runtime.md`
-when v2 scope starts (§5).
+The v1 planning set is indexed in the repository `README.md`, including
+`09-context-efficiency-and-learning.md`. The architecture and data model
+remain planning baselines, not proof of production readiness. Credential
+encryption direction is resolved in `03-data-model.md` §5, but credential
+persistence remains gated on the algorithm/key-rotation/recovery design.
+Validate per-org SQLite/filesystem semantics before hosted multi-replica
+operation (§9.5). The adapter feasibility spike and M0 acceptance checks
+are listed in `08-roadmap.md`.
+
+Revisit `04-native-runtime.md` only when v2 scope begins (§5); native
+runtime design is intentionally not a v1 prerequisite. This remains
+planning-only until implementation is approved.

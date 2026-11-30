@@ -1,10 +1,11 @@
 # Genesis — High-Level Plan v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** v0.1 drafted the concept; the
-> 5 initial open questions (§10) are now resolved — see the Decisions Log.
-> Next up is `02-architecture.md`. Expect further detail docs (data model,
-> adapter contract, archive format spec, UI wireframes) to land in `docs/`
-> as this gets refined.
+> Status: **Planning only — no code yet.** The initial product decisions
+> are recorded in the Decisions Log and the current document index is in
+> `README.md`. Detailed v1 planning documents exist for architecture,
+> data model, archive, web/Flutter UX, roadmap, and context efficiency.
+> Implementation readiness remains gated by each document's security
+> and validation questions; this is not a production-ready claim.
 
 ## 1. What Genesis Is
 
@@ -332,16 +333,13 @@ that used to live here):
    lives in the Flutter app just because it's capable of running
    standalone.
 
-The v1 planning decisions are recorded across `02` through `08`.
-Implementation should still validate the explicit technical constraints
-and open questions in each document before shipping those areas; this
-planning set is a specification baseline, not a claim that every
-operational detail has already been proven.
-
 ## 11. Planning Documents
 
-The planning set is maintained in `docs/`: `02-architecture.md`,
+The planning documents are indexed in `README.md`: `02-architecture.md`,
 `03-data-model.md`, `05-archive-format-spec.md`, `06-ui-ux-web.md`,
-`07-ui-ux-flutter.md`, and `08-roadmap.md`. A dedicated native-runtime
-design is deferred until v2 scoping begins; it is intentionally not a
-v1 prerequisite.
+`07-ui-ux-flutter.md`, `08-roadmap.md`, and
+`09-context-efficiency-and-learning.md`. A dedicated native-runtime design
+is deferred until v2 scoping begins; it is intentionally not a v1
+prerequisite. Security and hosted-operation gates remain tracked in the
+owning specifications and must close before the relevant deployment or
+feature ships.
