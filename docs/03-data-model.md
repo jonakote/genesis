@@ -373,11 +373,15 @@ graph API every other worker type's events flow through).
 
 ## 5. Open Questions From This Pass
 
-1. **Message/event schema versioning** — `Event.Payload` is `any` for
-   flexibility across three very different adapter types (CLI text,
-   ACP structured JSON-RPC, human clicks); needs a concrete per-`Kind`
-   payload contract before client code (React/Flutter) can be written
-   against it, or the UI layer ends up guessing shapes at runtime.
+1. **Message/event schema versioning** — **resolved in
+   `06-ui-ux-web.md` §4**: concrete per-`Kind` payload types
+   (`TokenPayload`, `ToolCallPayload`, `ToolResultPayload`,
+   `StatusChangePayload`, `DonePayload`, `ErrorPayload`) defined there,
+   once the web client made it concretely necessary rather than
+   theoretical. `Event.Payload` stays `any` at the Go type level (one
+   struct per adapter type would be more rigid than useful across
+   CLI/ACP/Human's genuinely different shapes) but every payload that
+   crosses the wire now has a documented, stable shape per `Kind`.
 2. **Conflict resolution on memory-file drift** (§1) — **resolved**:
    Hermes doesn't merge at all, and Genesis shouldn't either. The
    actual mechanism is simpler: on write, check whether the file still

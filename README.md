@@ -29,7 +29,10 @@ engine, exposed through a web UI (React) first, then mobile and desktop
   export/import, additive-not-overwriting import semantics.
 - [`docs/08-roadmap.md`](docs/08-roadmap.md) — phased v1/v2/v3 scope
   and v1's dependency-ordered build milestones (M0-M11).
+- [`docs/06-ui-ux-web.md`](docs/06-ui-ux-web.md) — React information
+  architecture, screens mapped to roadmap milestones, SSE event
+  payload shapes.
 
-Further design docs (web UI/UX, Flutter UI/UX) will be added to
-`docs/` as each area gets planned in detail — see `08-roadmap.md` §6
-for what's next.
+Further design docs (`07-ui-ux-flutter.md`) will be added to `docs/`
+as each area gets planned in detail — see `06-ui-ux-web.md` §6 for
+what's next.
