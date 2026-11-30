@@ -24,7 +24,10 @@ engine, exposed through a web UI (React) first, then mobile and desktop
 - [`docs/03-data-model.md`](docs/03-data-model.md) — the concrete
   per-org directory layout, the full SQLite schema, memory/skill/spec
   file formats, and the `WorkerAdapter` Go interface.
+- [`docs/05-archive-format-spec.md`](docs/05-archive-format-spec.md)
+  — the `.gnx` container format: manifest, secrets policy, partial
+  export/import, additive-not-overwriting import semantics.
 
-Further design docs (archive spec, UI/UX, roadmap) will be added to
-`docs/` as each area gets planned in detail — see §10 of the
-architecture doc and §5 of the data model doc for what's next.
+Further design docs (UI/UX, roadmap) will be added to `docs/` as each
+area gets planned in detail — see §5 of the data model doc and §6 of
+the archive format doc for what's next.

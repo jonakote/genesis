@@ -64,12 +64,14 @@ CREATE TABLE workers (
 
 -- Task graphs (Flows/Workflows) and their nodes.
 CREATE TABLE task_graphs (
-    id          TEXT PRIMARY KEY,
-    name        TEXT NOT NULL,
-    status      TEXT NOT NULL DEFAULT 'active',
-    created_at  TEXT NOT NULL,
-    updated_at  TEXT NOT NULL
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL,
+    project_slug  TEXT,                 -- matches memory/project-<slug>.md, steering/<slug>.md; NULL = org-level
+    status        TEXT NOT NULL DEFAULT 'active',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
 );
+CREATE INDEX idx_task_graphs_project ON task_graphs(project_slug);
 
 CREATE TABLE task_nodes (
     id                TEXT PRIMARY KEY,
