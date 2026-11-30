@@ -5,9 +5,8 @@
 > runtime not depending on Hermes, React web / Flutter mobile+desktop,
 > multi-org schema from day one, self-host + hosted). Storage is
 > resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
-> 3 of §9's 4 questions are resolved; v1 is **adapters-only** (§5): no
-> native agent runtime, no ACP server, until v2. One question remains
-> open — the hosted-mode backup/snapshot strategy (§9.1).
+> All 4 of §9's questions are now resolved; v1 is **adapters-only**
+> (§5): no native agent runtime, no ACP server, until v2.
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
@@ -275,19 +274,35 @@ unresolved for the user to supply.
   no billing/tenant-isolation UI surfaced (even though the layout
   already supports more than one).
 - **Hosted:** same binary, same per-org directory layout, just many of
-  them on shared storage; add billing, usage metering, admin tooling,
-  and a backup/snapshot strategy for the many-orgs case (§9) as
-  hosted-only concerns layered over the same core.
+  them on shared storage; add billing, usage metering, and admin
+  tooling as hosted-only concerns layered over the same core. Backups
+  are handled by the scheduled `.gnx`-export mechanism in §9.1, not a
+  separate system.
 
 ## 9. Open Questions From This Pass
 
-1. **Hosted-mode backup/snapshot strategy for many org directories on
-   shared storage** (§1a) — self-host backup is trivial (it's one
-   directory, rsync/tar it), but hosted mode with many orgs on one
-   instance needs an actual policy: per-org snapshotting cadence,
-   where backups live, how a restore is scoped to one org without
-   touching its neighbors. Superseded the old Postgres-vs-SQLite
-   question now that storage is resolved as the files+SQLite hybrid.
+1. **Hosted-mode backup/snapshot strategy — resolved: reuse the `.gnx`
+   archive exporter as the backup mechanism, don't build a second
+   system.** A scheduled hook (§1's `internal/scheduler` — this is
+   literally a user of machinery we're already building, not bespoke
+   ops tooling) runs a per-org `.gnx` export on a cadence, written to
+   S3-compatible object storage (MinIO for self-host if off-box backup
+   is wanted, a real bucket for hosted). Tiered retention — daily for
+   7 days, weekly for 4 weeks, monthly for 6 months. Restore is just
+   importing an older snapshot, which is already org-scoped by
+   construction (import only ever touches the org directory it's
+   importing into), so "restore org X without touching its neighbors"
+   isn't new work. The SQLite half of each snapshot is taken via
+   SQLite's backup API / `VACUUM INTO`, not a raw file copy, so it's
+   point-in-time-consistent even with concurrent writers under WAL.
+   **Real gap this surfaces:** `provider_credentials` is excluded from
+   every `.gnx` export on purpose (§3.3), so this backup strategy does
+   **not** protect secrets — a restored org comes back with zero
+   working model connections until credentials are re-entered.
+   Decided: accept that for v1 (credentials are cheap to re-enter;
+   backups are about knowledge/work history, not secrets) rather than
+   build a second, separately-encrypted secrets-backup path. That's a
+   deliberate v1 non-goal, not a silently dropped requirement.
 2. Exact ACP library/SDK to build on for the Go server+client
    implementation (§4.2) — **resolved**: Go ACP tooling is more mature
    than assumed; `coder/acp-go-sdk` has a working Claude Code bridge
