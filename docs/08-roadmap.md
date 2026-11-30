@@ -40,12 +40,13 @@ a real org ID on every row written in M2+.
 
 ### M2 — `WorkerAdapter` + one real CLI adapter end-to-end
 Build the interface (`03` §4) and **one** concrete adapter — CLI,
-driving a real external agent (Claude Code or Codex) via subprocess.
-Prove the whole pipe: `Start`→`Send`→`Stream` events→`Stop`, persisted
-to `sessions`/`messages` (`03` §2.1). This is the single highest-risk
-unknown in the whole v1 scope — get it working with one adapter before
-building a second, rather than designing both CLI and ACP adapters in
-parallel against an unproven interface.
+driving **Claude Code** via subprocess (resolved §6.1 — the first
+proven adapter, not a placeholder choice). Prove the whole pipe:
+`Start`→`Send`→`Stream` events→`Stop`, persisted to `sessions`/
+`messages` (`03` §2.1). This is the single highest-risk unknown in
+the whole v1 scope — get it working with one adapter before building
+a second, rather than designing both CLI and ACP adapters in parallel
+against an unproven interface.
 
 ### M3 — Task graph service (linear only)
 `task_graphs`/`task_nodes` CRUD + execution for the simplest case:
@@ -151,10 +152,11 @@ something safe to put real orgs' real work through, not just a demo.
 
 ## 6. Open Questions From This Pass
 
-1. **M2's "one real CLI adapter" choice isn't made** — Claude Code vs.
-   Codex as the first proven adapter. Either works as a proof; picking
-   one is a preference call (e.g. which CLI the user already has
-   deepest working familiarity with, for faster debugging during M2).
+1. ~~**M2's "one real CLI adapter" choice isn't made**~~ — **resolved:
+   Claude Code.** M2 proves the `WorkerAdapter` interface against the
+   Claude Code CLI specifically; Codex (or any other CLI agent) comes
+   later as the second CLI-type adapter, validating the interface a
+   second time rather than being the first proof.
 2. **M9's Hermes-parity provider catalog scope for v1 may be
    over-built relative to what adapters-only actually need.** Worth a
    gut-check once M9 is actually being built: does every provider in
