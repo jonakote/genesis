@@ -118,6 +118,74 @@ When estimated input exceeds the configured budget, trim in this order:
   does not pretend to control it. It may pass a compact task handoff
   if the adapter supports that, and record the adapter's limitation.
 
+### 3.4 Two-stage compaction and recovery
+
+Use a **prune-then-summarize** strategy, inspired by Hermes's documented
+context-compression approach, rather than sending every old tool result
+to a summarizer:
+
+1. **Deterministic pruning:** replace bulky, completed tool outputs
+   (for example, long command output or fetched documents) with a short
+   record containing the tool/action, outcome, salient facts, and a
+   durable recovery reference. Keep failure details and outputs still
+   needed by pending dependencies. This stage should not call an LLM.
+2. **Semantic compaction:** when context pressure still warrants it,
+   summarize older conversation/tool history into a derived artifact
+   under §3.3. Keep the original messages and tool results in storage.
+3. **Recent-tail handoff:** assemble the latest summary with recent
+   unsummarized turns, preserving the exact active user request and
+   acceptance criteria rather than paraphrasing them away.
+
+A recovery reference must be usable: stable session/message or tool-run
+IDs, source path/revision, and a search mechanism. Never imply old
+context is recoverable if retention or adapter boundaries make it
+unavailable. Compaction should preserve exact identifiers (file paths,
+commit SHAs, task/node IDs, error codes), decisions, unresolved items,
+observed side effects, and provenance. Distinguish verified facts from
+inference. If required context cannot fit after pruning and compaction,
+stop for user input; don't silently remove safety rules or task
+requirements.
+
+Trigger compaction using measured context pressure where available and
+configurable safety thresholds, not a single hard-coded percentage for
+all providers or adapters. Thresholds and estimates are model/runtime
+specific. Context pressure warnings should arrive early enough to
+compact before the hard limit, while avoiding repeated summaries that
+cost more than they save. Retain auditability and let users inspect the
+summary and recover source material.
+
+A second, independent gateway/session-hygiene guard can serve as a
+last-resort safety net when the runtime's own compaction is unavailable,
+not exposed by an adapter, or fails. Keep both mechanisms observable and
+idempotent; do not apply fixed percentages from another product. If
+compaction fails, use a bounded retry/cooldown policy and a clear
+fallback (prune eligible outputs, request a fresh session/handoff, or
+ask the user), rather than paying for repeated failed summaries each
+turn.
+
+When compaction removes previously loaded skill or knowledge content,
+leave an explicit marker naming the omitted item and how to reload it.
+The agent must not rely on a skill whose instructions have been pruned;
+reload it before acting on those instructions. Keep the exact original
+user request available as an anchor alongside any summary so the
+summary cannot silently redefine the task.
+
+### 3.5 Progressive disclosure for knowledge and tools
+
+- Keep the always-present context small: mandatory policy, concise
+  project steering, and the active task. Retrieve detailed memory,
+  skills, and prior work only when relevant.
+- Expose compact skill/tool summaries for selection, then load full
+  instructions or detailed schemas only when selected/needed. Avoid
+  injecting every skill and every tool's long documentation into each
+  request.
+- For large tool results, return a bounded excerpt plus structured
+  metadata and a continuation/search reference; allow targeted fetches
+  of relevant ranges instead of dumping the full result into context.
+- Record why an item/tool was included and measure whether it was used.
+  Retrieval frequency is evidence for tuning, not a reason to delete
+  potentially important knowledge automatically.
+
 ## 4. Knowledge Learning Lifecycle
 
 Learning is a controlled promotion pipeline, not automatic transcript
@@ -198,8 +266,9 @@ scope changes.
 ### v2 — native-runtime optimization and governed learning
 
 - Native runtime uses the complete context assembly, provider-aware
-  budgeting, summary lifecycle, safe response-cache rules, and
-  knowledge-promotion pipeline above.
+  budgeting, two-stage tool-output pruning/compaction with recovery,
+  progressive disclosure, summary lifecycle, safe response-cache rules,
+  and knowledge-promotion pipeline above.
 - Add skill validation/evaluation runs and usage/outcome reporting.
 - Add configurable retrieval policies and context-budget controls in
   the UI; retain user inspection and rollback.
@@ -214,6 +283,10 @@ Measure efficiency and quality together:
 - Cache hit rate and verified savings where provider usage supports it.
 - Summary creation cost versus later token savings; correction rate
   when users inspect/edit summaries.
+- Tool-output pruning volume, retrieval/recovery success rate, and
+  fraction of pruned outputs that users/agents later need to restore.
+- Context assembly/compaction overhead, including summarization tokens,
+  compared with the total tokens and cost actually avoided.
 - Candidate-to-approved promotion rate, duplicate/conflict rate,
   rollback rate, and knowledge reuse rate.
 - Task success / acceptance-criteria pass rate and human rework rate
@@ -236,3 +309,32 @@ Measure efficiency and quality together:
 4. **Evaluation harness and acceptance thresholds** — define representative
    tasks and minimum quality criteria before claiming token/cost
    optimization improves efficiency rather than merely reducing input.
+
+## 8. Research References
+
+These references informed the design patterns above; they do not imply
+that Genesis depends on Hermes or that provider capabilities are
+uniform. Provider-specific behavior must be verified against the
+adapter and API version in use.
+
+- [Hermes Agent — Context Compression and Caching](https://hermes-agent.nousresearch.com/docs/developer-guide/context-compression-and-caching)
+  — tool-output pruning, context compaction, pressure warnings, and
+  cache-aware prompt structure. Treat its thresholds and implementation
+  details as version-specific examples, not Genesis defaults.
+- [Hermes Agent — Skills](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills)
+  — skills as reusable, selectively loaded procedures.
+- [Hermes Agent — Memory](https://hermes-agent.nousresearch.com/docs/user-guide/features/memory)
+  — persistent memory and retrieval concepts.
+- [Anthropic — Effective context engineering for AI agents](https://www.anthropic.com/research/effective-context-engineering-for-ai-agents)
+  — context selection and just-in-time retrieval principles.
+- [Anthropic — Prompt caching](https://platform.claude.com/docs/en/build-with-claude/prompt-caching)
+  — provider-specific cache behavior; caching can reduce repeated
+  processing cost/latency but does not itself reduce the prompt's
+  context-window footprint.
+- [OpenAI — Prompt caching](https://platform.openai.com/docs/guides/prompt-caching)
+  — a separate provider implementation; verify support and usage
+  reporting per model/API.
+- [LLMLingua paper](https://aclanthology.org/2023.emnlp-main.825/)
+  — research on prompt compression. Compression quality is
+  task-dependent; any lossy compressor should be opt-in and evaluated
+  against task success and rework before adoption.
