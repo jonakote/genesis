@@ -13,26 +13,30 @@ engine, exposed through a web UI (React) first, then mobile and desktop
 
 ## Start here
 
-- [`docs/01-vision-and-high-level-plan.md`](docs/01-vision-and-high-level-plan.md)
-  — vision, concepts, feature set, Decisions Log (hosting, stack, org
-  model, Hermes independence, UI stack).
-- [`docs/02-architecture.md`](docs/02-architecture.md) — Go service
-  decomposition, the files+SQLite hybrid storage design, the
-  model-provider registry (custom endpoints + full Hermes-parity
-  provider catalog), the CLI/ACP adapter contract, v1's adapters-only
-  scope, and all open architecture questions resolved.
-- [`docs/03-data-model.md`](docs/03-data-model.md) — the concrete
-  per-org directory layout, the full SQLite schema, memory/skill/spec
-  file formats, and the `WorkerAdapter` Go interface.
-- [`docs/05-archive-format-spec.md`](docs/05-archive-format-spec.md)
-  — the `.gnx` container format: manifest, secrets policy, partial
-  export/import, additive-not-overwriting import semantics.
-- [`docs/08-roadmap.md`](docs/08-roadmap.md) — phased v1/v2/v3 scope
-  and v1's dependency-ordered build milestones (M0-M11).
-- [`docs/06-ui-ux-web.md`](docs/06-ui-ux-web.md) — React information
-  architecture, screens mapped to roadmap milestones, SSE event
-  payload shapes.
+1. [`docs/01-vision-and-high-level-plan.md`](docs/01-vision-and-high-level-plan.md)
+   — vision, concepts, feature set, Decisions Log (hosting, stack, org
+   model, Hermes independence, UI stack).
+2. [`docs/02-architecture.md`](docs/02-architecture.md) — Go service
+   decomposition, the files+SQLite hybrid storage design, the
+   model-provider registry, the CLI/ACP adapter contract, v1's
+   adapters-only scope.
+3. [`docs/03-data-model.md`](docs/03-data-model.md) — the concrete
+   per-org directory layout, the full SQLite schema, memory/skill/spec
+   file formats, and the `WorkerAdapter` Go interface.
+4. [`docs/05-archive-format-spec.md`](docs/05-archive-format-spec.md)
+   — the `.gnx` container format: manifest, secrets policy, partial
+   export/import, additive-not-overwriting import semantics.
+5. [`docs/08-roadmap.md`](docs/08-roadmap.md) — phased v1/v2/v3 scope
+   and v1's dependency-ordered build milestones (M0-M11).
+6. [`docs/06-ui-ux-web.md`](docs/06-ui-ux-web.md) — React information
+   architecture, screens mapped to roadmap milestones, SSE event
+   payload shapes.
+7. [`docs/07-ui-ux-flutter.md`](docs/07-ui-ux-flutter.md) — the shared
+   Flutter app: mobile (v2, monitor+approve+chat) and desktop (v3,
+   full control-plane parity + local-first mode).
 
-Further design docs (`07-ui-ux-flutter.md`) will be added to `docs/`
-as each area gets planned in detail — see `06-ui-ux-web.md` §6 for
-what's next.
+The planning-phase document set is now complete across every area
+identified in the original vision doc. Each doc's own "Open Questions"
+section (never deleted, only marked `**resolved**` in place) is the
+living record of what's still undecided — check there before starting
+implementation on any given area.
