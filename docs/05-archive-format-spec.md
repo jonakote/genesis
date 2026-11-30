@@ -198,8 +198,13 @@ its own error path.
    but will need its own design once the v2 native runtime exists and
    might produce outputs with nowhere external to live — not urgent
    now, flagged so it isn't forgotten later.
-3. **Import Review graph lifecycle isn't specified** — §5.1 says
-   unresolved items become `human_approval` nodes in a dedicated
-   graph, but what happens to that graph once every node is resolved
-   (archived? deleted? kept as a permanent audit record of what the
-   import needed cleanup?) isn't decided.
+3. ~~**Import Review graph lifecycle isn't specified**~~ — **resolved,
+   no new concept needed:** it's not a special case. It's a task graph
+   like any other, and `task_graphs.status` (`03` §2.1) already has a
+   normal `active`→`done` lifecycle — once every `human_approval` node
+   in it is resolved, the graph flips to `done` the same way any other
+   graph finishes. It isn't deleted and doesn't need a bespoke
+   "archived" state invented just for imports; it stays in the normal
+   task-graph list and audit trail, which is more useful than hiding
+   it, since it's a durable record of what the import needed cleanup
+   for.
