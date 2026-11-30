@@ -56,6 +56,8 @@ deliberate scope cut, not an oversight carried over from `01`'s sketch.
   "export_scope": "org",
   "org_id": "org_abc123",
   "project_filter": null,
+  "include_org_level": true,
+  "include_full_audit_log": false,
   "exported_at": "2026-11-30T12:00:00Z",
   "source_instance_fingerprint": "sha256:...",
   "content_inventory": {
@@ -187,13 +189,15 @@ its own error path.
 
 ## 7. Open Questions From This Pass
 
-1. **Exact per-table filter query for `project`-scope export** — §4
-   resolved the *policy* (org-level knowledge included by default,
-   toggle to go strict), but the precise filter across every table in
-   §1's layout isn't written out field-by-field yet (e.g. does
-   `audit_log` get filtered by the task nodes it references, or does
-   a project export always carry the full org-level audit log?) — left
-   for the first real implementation pass.
+1. ~~**Exact per-table filter query for `project`-scope export**~~ —
+   **resolved: user-configurable, same pattern as `include_org_level`
+   (§4).** Add a second export-time toggle, `include_full_audit_log:
+   bool` (default `false` — scoped to just the exported task nodes'
+   audit entries). With it off, `audit_log.jsonl` only carries entries
+   whose `task_node_id` is in the exported `task_nodes` set; with it
+   on, the full org-level audit log ships regardless of scope. Both
+   toggles are recorded in `manifest.json` so an import can tell what
+   was deliberately excluded vs. simply didn't exist.
 2. **Artifact blob storage is out of scope for v1, by design** (§5.2),
    but will need its own design once the v2 native runtime exists and
    might produce outputs with nowhere external to live — not urgent

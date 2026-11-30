@@ -123,8 +123,12 @@ not a side effect.
    conventions) isn't worked out; this is real packaging-pipeline
    work, not a UI/UX question, but it blocks §5.1 shipping as
    described.
-3. **Push notification hook's exact trigger scope** (§2.1) — "on
-   `human_approval` node creation" is the obvious first trigger, but
-   whether other events (task graph failure, budget threshold
-   crossed) also warrant a push isn't decided; left for when the
-   `hooks` mechanism (`03`, `08` M8) is actually being built.
+3. ~~**Push notification hook's exact trigger scope**~~ (§2.1) —
+   **resolved: fire for anything important, not just approvals.**
+   Trigger set: `human_approval` node created, a task node entering
+   `failed` status, a budget threshold crossed (e.g. 80%/100% of
+   ceiling), and a worker entering `error` status. All four route
+   through the same `hooks`-mechanism push-notification action type
+   (§2.1) — no separate code path per trigger. Per-user notification
+   preferences (mute a category) are a natural Settings-screen
+   addition once this ships, not required for the first version.

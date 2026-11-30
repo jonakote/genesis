@@ -157,10 +157,11 @@ something safe to put real orgs' real work through, not just a demo.
    Claude Code CLI specifically; Codex (or any other CLI agent) comes
    later as the second CLI-type adapter, validating the interface a
    second time rather than being the first proof.
-2. **M9's Hermes-parity provider catalog scope for v1 may be
-   over-built relative to what adapters-only actually need.** Worth a
-   gut-check once M9 is actually being built: does every provider in
-   `01` §4.2's long list need a v1 slot, or would a smaller v1 subset
-   (the providers the user's own adapters actually use) plus an easy
-   "add a custom endpoint" path cover real usage, with the full catalog
-   filled in opportunistically rather than as a M9 blocker?
+2. ~~**M9's Hermes-parity provider catalog scope for v1 may be
+   over-built**~~ — **resolved: full catalog, not a reduced subset.**
+   M9 ships every provider class from `01` §4.2 (API-key and
+   OAuth-device-code providers alike) *and* the custom-endpoint path,
+   together, not one instead of the other. The earlier framing ("ship
+   a smaller subset, fill in the rest opportunistically") is rejected
+   — Hermes-parity breadth is a stated v1 target, not a nice-to-have
+   to cut under time pressure.
