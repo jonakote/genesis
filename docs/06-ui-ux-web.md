@@ -1,19 +1,23 @@
 # Genesis — Web UI/UX v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Builds on `01` decision #6
-> (React web, ships first), `02` §9 (SSE + HTTP POST realtime,
-> resolved), `03` (the `WorkerAdapter`/`Event` types and full schema),
-> and `08-roadmap.md`'s milestones — screens below are explicitly
-> tagged with the milestone that introduces them, so this doc describes
-> a UI that grows with the roadmap rather than a finished app assumed
-> to exist on day one.
+> Status: M0 storage is implemented. M1 identity and access-control decisions
+> are resolved in `01` §10/`04`; this document now assumes deployment-wide
+> accounts, cross-org membership, org creation, invitations, and explicit
+> OIDC account linking. The M1 API/security contract precedes this UI's M4
+> full shell; remaining component choices are milestone-scoped spikes, not
+> product blockers.
 
-## 1. Routing: org-scoped URLs even though v1 shows no org picker
+## 1. Routing: membership-gated org navigation
 
-Per `01` decision #3 (multi-org schema, single-org UI), every route
-carries `orgId` even in v1:
+Every org route carries `orgId`, but the client never treats it as authority:
 
-```
+```text
+/login
+/register
+/orgs                         # membership list and org picker
+/orgs/new                     # create an organization
+/invitation/accept#<one-time-token> # authenticated, verified-email acceptance
+/orgs/:orgId/settings/members # manage members/invites by role
 /orgs/:orgId/dashboard
 /orgs/:orgId/workers
 /orgs/:orgId/workers/:workerId
@@ -29,31 +33,37 @@ carries `orgId` even in v1:
 /orgs/:orgId/settings
 ```
 
-v1's login flow resolves to the user's single org automatically and
-never shows a switcher — but the URL shape costs nothing to get right
-now and avoids a routing rewrite the day a second org matters (hosted
-mode, `01` decision #1).
+After login, users see the organizations where they have active membership,
+can switch among them, accept invitations, or create an org. For one org the
+client may navigate directly to it, but the org switcher remains available.
+Every deep link is re-authorized by the API; denied membership must not leak
+whether another org exists. The UI therefore reflects the account/membership
+model in `04`, not a single-org shortcut.
 
 ## 2. Navigation Shell
 
 Left sidebar, persistent across all screens: **Dashboard, Workers,
 Task Graphs, Sessions, Approvals, Knowledge, Hooks, Budgets, Audit
-Log, Archive, Settings.** Approvals gets a badge count (pending
-`human_approval` nodes) — it's the one section that needs to pull a
-user's attention proactively, everything else is pull-based browsing.
+Log, Archive, Settings.** The top-level app header contains the account menu
+and an organization picker (create/accept invite actions shown when allowed).
+Approvals gets a badge count (pending `human_approval` nodes) — it is the
+section needing proactive attention; everything else is pull-based browsing.
 
 ## 3. Screens, Mapped to the Roadmap
 
-### 3.1 Login + Dashboard (M4)
-Single-org auto-resolve login. Dashboard: active workers, active task
-graphs, pending approvals count, recent audit log entries — an
-overview, not a working screen in itself.
+### 3.1 Account/auth/org selection (M1; dashboard shell M4)
+M1 supplies the authentication lifecycle and a minimal usable login,
+registration, invitation, and org-switch/create flow: password or approved
+OIDC login, explicit account linking, verified email, membership list, and
+org creation. The M4 React shell adds the dashboard: active workers, task
+graphs, pending approvals, and recent audit activity. Do not defer the
+minimum account/org UI until M4; M1 cannot be operated securely without it.
 
 ### 3.2 Workers — list + detail (M2, M4)
 List: name, adapter type, status. Detail: config (adapter type, e.g.
 CLI command/args from `03` §4.1), start/stop controls, linked
 sessions. M4 ships this with exactly one adapter type populated
-(Claude Code CLI, per `08` §6.1) — the UI doesn't need to special-case
+(Claude Code CLI, per M2 in `08-roadmap.md`) — the UI doesn't need to special-case
 adapter types beyond rendering whatever `config_json` shape that
 adapter type defines.
 
@@ -119,20 +129,23 @@ worth building incrementally rather than gating all audit visibility
 behind the full milestone.
 
 ### 3.12 Archive — export/import (M10)
-Export: scope picker (instance/org/project per `05` §4), the
-`include_org_level` toggle for project-scope exports. Import: upload a
-`.gnx`, see the Import Review graph (§3.4) created from it, same as
-any task graph.
+Export: scope picker for org/project only (`05` §4); full-instance protected
+recovery is not `.gnx` and is an M11 operator path. Project scope includes the
+`include_org_level` toggle. Import accepts a `.gnx` into a selected or newly
+created org, then shows the Import Review graph (§3.4); it never imports user
+accounts or membership state.
 
-### 3.13 Settings (M9, M1)
-Model provider registry / credential management (`03` §3.6 — add a
-credential, assign `model_aliases` in `config.yaml`), org settings,
-policy mode (`smart`/`manual`/`off`, `01` §4.3).
+### 3.13 Settings (account/org M1; provider/credential settings M9)
+Account profile, password/recovery controls, explicitly linked OIDC identities,
+and org membership/invitations belong to M1's minimum account shell (`04`).
+Org settings and policy are membership/role-gated. Model-provider registry
+and credential management (`03` §3.6 — org-owned credential, assign
+`model_aliases` in `config.yaml`) ship in M9.
 
-## 4. Realtime: SSE Event Payload Shapes (resolves `03` §5's open question)
+## 4. Realtime: SSE Event Payload Shapes (resolves `03` §6 item 1)
 
 `02` §9 resolved the transport (SSE server→client, HTTP POST
-client→server). `03` §5 flagged that `Event.Payload`'s shape per
+client→server). `03` §6 item 1 flagged that `Event.Payload`'s shape per
 `Kind` wasn't specified — the client can't be built against `any`.
 Resolved here, since this is the doc where it actually becomes
 blocking:
@@ -147,14 +160,21 @@ type StatusChangePayload = { entity: "worker"; from: WorkerStatus; to: WorkerSta
 type NodeStatusChangePayload = { entity: "task_node"; nodeId: string; from: NodeStatus; to: NodeStatus };
 type DonePayload = { reason: "completed" | "stopped" | "error" };
 type ErrorPayload = { message: string; recoverable: boolean };
+type OrgEventPayload =
+  | { event: "approval_pending"; graphId: string; nodeId: string }
+  | { event: "approval_resolved"; graphId: string; nodeId: string }
+  | { event: "budget_threshold"; budgetId: string; thresholdPercent: number };
 ```
 
-One SSE stream per session (`/orgs/:orgId/sessions/:sessionId/events`)
-and a second, coarser stream per task graph
-(`/orgs/:orgId/graphs/:graphId/events`, carrying only
-`status_change`-shaped events for node transitions) — the chat view
-subscribes to the first, the DAG view (§3.4) subscribes to the second;
-a screen never has to open more streams than it's actually rendering.
+Three authenticated streams are standardized: per-session
+(`/orgs/:orgId/sessions/:sessionId/events`) for chat, per-graph
+(`/orgs/:orgId/graphs/:graphId/events`) for node transitions, and per-org
+(`/orgs/:orgId/events`) for approvals inbox/badges and other org-wide
+notifications. The org stream is introduced in M6; every stream checks active
+membership before opening and closes on revocation. Payloads contain only IDs
+and data the caller's role may access; clients fetch the authorized detail via
+REST. Recheck authorization on reconnect and avoid sensitive content in push
+or event payloads.
 
 ## 5. State / Data Layer (brief — not a full frontend architecture doc)
 
@@ -162,26 +182,23 @@ a screen never has to open more streams than it's actually rendering.
   a thin cache layer (React Query or equivalent) — no need for a
   heavier global state library given most screens are "list this
   table, mutate this row."
-- `EventSource` (native SSE) for the two stream types in §4, feeding
-  directly into the cache layer's invalidation rather than a separate
-  ad-hoc state tree.
+- `EventSource` (native SSE) for per-session, per-graph, and per-org
+  streams (§4), feeding directly into the cache layer's invalidation rather
+  than a separate ad-hoc state tree.
 - No client-side business logic beyond optimistic UI updates — every
   real decision (can this budget afford this, is this approval
   allowed) is server-side, consistent with the engine-first principle
-  (`01` §2.3).
+  (`01` §2 item 3).
 
-## 6. Open Questions From This Pass
+## 6. Deferred implementation checks (not user decisions)
 
-1. **DAG rendering library choice** — not evaluated yet (e.g.
-   React Flow vs. a custom SVG renderer); matters once branching/
-   conditional graphs (M7) need real interactive rendering, not
-   urgent for M4's linear-chain case.
-2. **Markdown editor component for Knowledge/Spec screens (§3.6, §3.8)**
-   — needs one that supports the memory tool's refusal-on-drift flow
-   gracefully (showing the `.bak` diff inline would be the best UX,
-   but isn't designed yet).
-3. **Approvals inbox real-time behavior under multi-user access** — if
-   two admins are both looking at the Approvals inbox and one resolves
-   a node, the other's badge count/list needs to update live; not yet
-   decided whether that's a third SSE stream (org-wide approvals feed)
-   or a polling fallback.
+1. **DAG rendering library (M7 spike):** compare a maintained React Flow
+   option against a small custom SVG renderer for accessibility, performance,
+   and interaction. This does not block M1–M6's identity or linear graph work.
+2. **Markdown editor (M4/M7 spike):** choose a component with a safe drift
+   refusal/recovery flow and inline diff support. This does not alter the
+   storage/write contract in `03`.
+3. **Multi-user approval updates — resolved:** M6 adds a third, authorized
+   per-org SSE stream (`/orgs/:orgId/events`) for pending/resolved approval
+   events; no polling fallback is required for the inbox. Membership is
+   checked on connect/reconnect and revoked streams close (`04`/§4).

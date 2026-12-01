@@ -1,19 +1,21 @@
 # Genesis — Roadmap v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Synthesizes every decision
-> already locked in `01` (vision, decisions log), `02` (architecture,
-> adapters-only v1), `03` (data model, schema), and `05` (archive
-> format) into an actual build sequence. Nothing here changes a prior
-> decision — this doc is purely "in what order do we build the things
-> we already decided on."
+> Status: M0 per-org storage foundation is implemented and verified. M1 now has
+> an implementation-ready account/org/security scope in `04`: one account per
+> user per deployment, password + explicitly linked OIDC, multiple org
+> memberships, user-created orgs, and owner/admin/member access. M1
+> implementation is next. Credential persistence and hosted production remain
+> gated; completing M0/M1 does not imply deployment readiness.
 
 ## 1. The Three Phases, Restated
 
 - **v1 — adapters-only engine + React web UI.** No native agent. Every
   worker is a CLI/ACP subprocess or a human. Proves the org chart,
-  task graph, Conductor/spec/subagent node types, governance layer,
-  files+SQLite storage, and `.gnx` archive all work end to end, using
-  agents that already exist.
+  task graph, governance layer, files+SQLite storage, and `.gnx` archive all
+  work end to end. Linear graphs land in M3; M7 adds branching/parallel
+  flows, Conductor/spec stages, and workflow fan-out/judge stages. Ad-hoc
+  subagent-like work is represented as child work items/sessions, not a
+  separate runtime primitive.
 - **v2 — native agent runtime + ACP server + Flutter mobile.** Genesis
   gets its own first-party agent loop (`02` §5), can expose it over
   ACP, and ships a monitor/approve/chat mobile client.
@@ -49,11 +51,71 @@ foundation everything else is graded against.
   backup/restore, and key loss/recovery. M0 may establish interfaces, but
   must not introduce plaintext-at-rest storage as a temporary shortcut.
 
-### M1 — Org/auth scaffolding (minimal)
-Single-org-UI-but-multi-org-schema (`01` decision #3) means the schema
-needs org scoping from M0, but the *auth* can be minimal here — one
-admin user, no RBAC roles beyond admin/member yet. Just enough to put
-a real org ID on every row written in M2+.
+**Current implementation progress:** M0's non-credential storage foundation
+is implemented. `genesisd init-org` creates the private org layout and
+applies contiguous embedded SQLite migrations. Tests cover idempotent reopen,
+transactional rollback, CRUD/constraints/foreign keys for every v1 table,
+message/audit FTS search and trigger updates, org isolation, and corrupt-DB
+quarantine. Atomic file replacement covers new-file/secret permissions,
+mode preservation, replacement, and failure-before-rename safety. Unencrypted
+planned files (memory, skills and subfiles, specs, steering, config, and an
+archive fixture) have round-trip coverage. Memory reads are strict UTF-8;
+writes use version drift detection, conflict backups, private sidecar locks,
+validation, and path/symlink protections. The built binary was smoke-tested
+for fresh org creation and idempotent reopen on Linux.
+
+Credential files intentionally have no persistence implementation: the
+`credentials/` directory is only a placeholder until the envelope encryption,
+key-provider selection, rotation, backup/restore, and key-loss/recovery gates
+in `03` §3.6 pass. The multi-process and crash/durability validation on the
+chosen hosted POSIX platform remains an M11 release-hardening gate, not a
+claim established by this local M0 verification.
+
+### M1 — Deployment identity, authentication, orgs, and authorization
+M1 builds the account boundary required by `04` before any org API is exposed.
+Add a deployment-root `identity.db` with versioned migrations, private
+permissions, accounts, password credentials, external `(issuer, subject)`
+identities, sessions, org registry, memberships, and invitations. Keep each
+org's existing `state.db` and files independent; do not copy users or
+memberships into tenant DBs. Implement password auth, allowlisted OIDC
+Authorization Code + PKCE, explicit authenticated account linking, session
+rotation/revocation, owner/admin/member checks, bootstrap, invite acceptance,
+org creation, and verified-email registration behind a mailer interface.
+OIDC provider secrets are deployment secret configuration, not `identity.db`.
+
+Self-host bootstrap creates the initial owner and org. Users may create more
+orgs; a user may join any org that invites them. Add a minimal usable web
+account/org shell in M1 (login, registration, invitations, org list/switch,
+create org); M4 adds the full React navigation/dashboard. Hosted public signup
+and invitations remain disabled until a delivery provider is configured and
+abuse controls are verified; local development uses a test mailer, while
+self-host operators may use the explicit CLI invitation/recovery path in `04`.
+
+**M1 acceptance gate:**
+- Identity migrations/bootstrap are idempotent and recoverable; passwords are
+  Argon2id PHC hashes, session/invitation/recovery tokens are random and
+  hashed at rest, and `identity.db`/sidecars have verified private modes.
+- Password lifecycle and OIDC login/linking pass positive tests and reject
+  invalid signature/issuer/audience/state/nonce, expired/replayed callbacks,
+  email-only account linking, and untrusted discovery endpoints. Use a
+  disposable local OIDC test provider; no production issuer is required.
+- A user creates an org, accepts invitation to a second, switches between
+  orgs, and is denied access to an unjoined org. Owner/admin/member roles are
+  tested; revocation affects new requests and existing SSE streams.
+- Every org-scoped API, SSE, file/archive, and background-worker action
+  authorizes membership before opening the org store. Cross-org ID guessing,
+  path traversal, role escalation, CSRF, cookie flags, and account/email
+  enumeration receive regression tests.
+- No password, session token, recovery/invite token, or OIDC client secret
+  is logged or stored in plaintext. Test reset/invite expiry and single use.
+- Partial filesystem/registry failures during org creation recover safely;
+  no half-created org becomes writable. Store only org-local domain records
+  in `state.db`; the identity boundary is deployment-wide.
+
+M1 completion unblocks M2's adapter registry and M4's protected web surfaces;
+it does not authorize hosted worker execution. Hosted service launch additionally
+requires M9 credential-boundary tests, M11 recovery/abuse/platform gates, and
+configured production OIDC/email settings.
 
 ### M2 — `WorkerAdapter` + one real CLI adapter end-to-end
 Build the interface (`03` §4) and **one** concrete adapter — CLI,
@@ -127,15 +189,20 @@ fixing before adding more adapter types.
 Human-in-the-loop workers (`03` §4.3) and the policy engine's
 approval-gate mechanism (`01` §4.3) — needed before Conductor mode
 (M7) and the archive import-review flow (`05` §5.1) can use
-`human_approval` nodes for real.
+`human_approval` nodes for real. Add the third authenticated per-org SSE
+stream (`06` §4) for approvals inbox updates; enforce active membership on
+connect, reconnect, and event delivery, and close it on revocation.
 
-### M7 — Conductor mode + spec mode
-The two richer node types (`01` §4.1): goal decomposition with
-acceptance-criteria checking, and requirements→design→tasks living
-docs. Built after M2-M6 because both lean on task graphs, adapters,
-and approval gates all already working — building these first against
-an unproven foundation would mean redoing them once the foundation
-settled.
+### M7 — Workflow expansion, Conductor, and spec mode
+Extend M3's linear executor with branching/parallel dependencies, checkpoints,
+conditional execution, retry/replay rules, and workflow-level fan-out/judge
+stages. Add Conductor goal decomposition with acceptance-criteria checks and
+spec mode with requirements→design→tasks living documents. Represent
+subagent-style parallel research as explicit child work items/sessions in the
+graph; do not add a second runtime primitive. Built after M2–M6 because these
+features depend on task graphs, adapters, and approval gates. M7 acceptance
+covers graph validation, cycles, cancellation, partial failure/retry, replay
+safety, and observable/audited human approvals.
 
 ### M8 — Hooks, budgets, scheduler
 Event-triggered graph advances, cost ceilings, and the cron-equivalent
@@ -177,8 +244,10 @@ locking, atomic replacement, fsync and crash recovery on the chosen
 platform; run backup/restore isolation tests under concurrent org
 activity; test archive size/ratio/entry/record boundaries and journal
 recovery; exercise audit-log FTS5 search and budget enforcement; execute
-scheduled `.gnx` backup cadence and verify import recovery. Do not test or
-advertise shared-NFS/SMB WAL or active-active
+scheduled instance recovery cadence, identity-snapshot protection, and exact-
+instance restore without cross-org loss. Exercise the self-host/hosted account
+recovery runbook, registration abuse controls, and OIDC/email operational
+configuration. Do not test or advertise shared-NFS/SMB WAL or active-active
 multi-host access as supported: SQLite documents that WAL requires all
 processes on the same host and does not work over a network filesystem
 ([WAL](https://sqlite.org/wal.html), [network use](https://sqlite.org/useovernet.html)).
@@ -194,7 +263,11 @@ Horizontal/HA scaling requires a separate design or client-server store.
 - MCP client support for the native runtime (deferred explicitly in
   `03` §4.4, since v1's CLI/ACP adapters bring their own MCP config).
 - Mobile app (Flutter): monitor, approve, chat — not full control
-  plane (`01` §4.6).
+  plane (`01` §4.6); per-user push notifications use the M8 hook/event
+  infrastructure with membership-scoped recipients (`07` §2.1).
+- Implement and evaluate v2 context assembly, compaction, knowledge
+  promotion, and retrieval controls against `09`; no automatic shared
+  learning or quality claim without approval/evaluation.
 - Revisit the model provider registry's role now that a native runtime
   actually calls models directly — M9's "proxy + adapter config" scope
   expands to "the runtime's own model resolution."

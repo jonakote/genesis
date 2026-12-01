@@ -1,11 +1,12 @@
 # Genesis — High-Level Plan v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** The initial product decisions
-> are recorded in the Decisions Log and the current document index is in
-> `README.md`. Detailed v1 planning documents exist for architecture,
-> data model, archive, web/Flutter UX, roadmap, and context efficiency.
-> Implementation readiness remains gated by each document's security
-> and validation questions; this is not a production-ready claim.
+> Status: **M0 per-org storage foundation is implemented and verified on the
+> current Linux host.** Account/org/auth choices are resolved in §10 and
+> specified in `04-platform-identity-and-access-control.md`; the v1–v3 scope
+> is mapped to M0–M11 in §4.8/`08-roadmap.md`. Remaining items are milestone-
+> scoped technical, security, and hosted-release validation gates, not open
+> product decisions required to begin M1. This is not a production-readiness
+> claim.
 
 ## 1. What Genesis Is
 
@@ -80,18 +81,20 @@ extend all of it from any device.
    style "give it a goal, let Conductor mode decompose and run it across
    worker sessions." Genesis supports both as task-node types in the same
    graph, chosen per task, not per installation.
-5. **Durable by default.** Task state, agent state, and conversation/
-   knowledge state survive process restarts — SQLite/Postgres-backed, not
-   memory-resident. (Mirrors Hermes's kanban/cron durability model, scoped
-   up to the whole engine.)
+5. **Durable by default.** Task/session state is persisted in each org's
+   SQLite database; deployment-wide accounts and org memberships live in
+   the separate `identity.db` (`02` §1a; `03` §1/§2; `04`). Files hold
+   curated, human-facing knowledge. A future client-server store requires
+   a separate, explicit topology decision.
 6. **Governed by default.** Every agent action that touches money, external
    systems, or irreversible state passes through a configurable approval
    gate — mirroring Paperclip's governance model and Hermes's approval
    modes, unified into one policy engine instead of two different ones.
-7. **Portable knowledge.** Everything the system has learned or stored
-   (memory, skills, task history, artifacts, org chart, connections
-   metadata) can be exported to one archive file and re-imported elsewhere
-   — this is a first-class feature, not a backup afterthought.
+7. **Portable org data.** Organization-level knowledge, worker/workflow
+   configuration, and task history can be exported as a portable archive;
+   identity accounts, membership/session state, password hashes, and raw
+   secrets are excluded. Instance disaster recovery is a separately
+   protected snapshot, not portable `.gnx` import.
 
 ## 3. Primary Concepts & Vocabulary
 
@@ -109,7 +112,14 @@ extend all of it from any device.
 | **Genesis Archive (`.gnx`)** | The portable export/import format — see §7. |
 | **Session** | A live interactive thread with a worker (chat-style), independent from but linkable to task-graph nodes — mirrors Hermes sessions (branch/resume/handoff) generalized across workers and surfaces. |
 
-## 4. Feature Set (v1 Target)
+## 4. Feature Set (end-state target, phased by §9 and `08-roadmap.md`)
+
+This section describes the intended product, not a promise that all listed
+features ship in v1. In v1, M0–M11 provide storage, identity, adapters,
+linear task graphs, web UI, approvals/workflows, scheduler/budgets, providers,
+and archives. Native reasoning runtime, Flutter mobile, and ACP server are
+v2; Flutter desktop/local-engine mode is v3. Capabilities not mapped to an
+M0–M11 exit criterion are deferred, not implied by the v1 label.
 
 ### 4.1 Multi-agent orchestration
 - Org chart: humans + agents, roles, reporting lines, scoped permissions and secrets (Paperclip).
@@ -142,9 +152,20 @@ extend all of it from any device.
 - RAG-style retrieval over the knowledge base for any worker, not just chat history — this is new relative to all three source tools, which keep memory mostly per-agent.
 
 ### 4.5 Sync & portability — the Genesis Archive
-- One-file export/import of a project, org, or the whole instance: org chart, task graphs + history, knowledge base, skills, steering context, connection *metadata* (never raw secrets).
-- Format details in §7 — this is Genesis's clearest point of differentiation from all three source tools, none of which have a true portable interchange format today.
-- Use cases: move from a solo instance to a team instance, snapshot-before-risky-change rollback (beyond Hermes's per-session `/rollback`, at the whole-project level), share a reusable "team template" (Paperclip Ready-Made Teams) as a file instead of a live connection.
+- **Scope:** one org or one project at a time in v1. A full-instance
+  protected recovery snapshot is separate from portable `.gnx` and is
+  specified as an M11 gate in `02` §9 item 1.
+- **Contents:** organization configuration and work product — workers,
+  task graphs/history, memory, skills, specs, steering docs, and connection
+  *references* (never raw secrets). Account identities, passwords, sessions,
+  and org membership state are excluded. Human-worker/account references are
+  imported as unassigned placeholders requiring an authorized local user.
+- Format details in §7 — portable interchange is a first-class feature,
+  but not a substitute for disaster recovery.
+- Use cases: move an org/project between instances, share a reusable team
+  template (Paperclip Ready-Made Teams) as a file instead of a live connection,
+  or export a portable content snapshot. Exact rollback/disaster recovery uses
+  the protected instance-recovery snapshot (`02` §9 item 1), not additive import.
 
 ### 4.6 Multi-surface delivery
 - **Web UI (v1 target, React):** full control plane — org chart, task boards (kanban + flow graph view), spec editor, live session chat per worker, artifact viewer with inline comments (Paperclip), approval queue.
@@ -157,7 +178,24 @@ extend all of it from any device.
 - Hooks: event-driven triggers (file save, task completion, webhook, external system event) that start/advance flows (Kiro hooks).
 - Chained context: job/flow A's output feeds job/flow B, same as Hermes cron `context_from`, generalized to any two nodes.
 
-## 5. High-Level Architecture (sketch — detailed design doc to follow)
+### 4.8 Phase map (scope boundary)
+
+- **v1:** adapter-backed workers; linear graphs in M3; approvals in M6;
+  branching/parallel graphs, Conductor, spec mode, and workflow-level
+  fan-out/judge stages in M7; hooks/schedules/budgets in M8; React web.
+  Persistent worker definitions are M2 records; autonomous recurring work
+  belongs to M8. "Subagent" fan-out in v1 is represented by M7 child work
+  items/sessions, not a separate runtime primitive.
+- **v2:** first-party reasoning runtime and its skills/memory/scheduling
+  behavior; ACP server; Flutter mobile. New runtime-dependent compaction and
+  governed learning features are designed against `09` before implementation.
+- **v3:** Flutter desktop, bundled local engine, and local-first/offline
+  acceptance. Details and gates are in `07`.
+
+Anything not stated above or assigned an M0–M11 gate in `08` remains
+explicitly deferred.
+
+## 5. High-Level Architecture (summary — detailed design in `02`)
 
 ```
 ┌──────────────────────────────────────────────────────────┐
@@ -176,18 +214,17 @@ extend all of it from any device.
 │   inspired but independent)   │   Codex | Kiro Crew |        │
 │                                │   Generic MCP/ACP | Human    │
 ├───────────────────────┴──────────────────────────────────┤
-│              Durable State (Postgres/SQLite)               │
-│   orgs · workers · tasks/flows · specs · knowledge ·        │
-│   skills · audit log · budgets · archive snapshots          │
+├──────────────────────────────────────────────────────────┤
+│ Deployment identity.db: accounts, identities, orgs,        │
+│ memberships, invitations, and sessions                    │
+│ Per-org files + state.db: workers, tasks, sessions, audit │
 └──────────────────────────────────────────────────────────┘
 ```
 
-Open question for the design doc: single monolith engine (simplest to
-ship a v1) vs. engine-core + separate adapter-worker processes (safer
-isolation, closer to how Paperclip/Hermes actually run agents as
-subprocesses). Leaning toward the latter for anything that executes
-arbitrary code, for the same sandboxing reasons Hermes and Paperclip
-both already isolate worker execution.
+**Resolved architecture:** v1 is a modular Go monolith with adapter workers
+isolated as subprocesses where applicable. The API/service process owns
+identity authorization and org-scoped stores; arbitrary worker execution is
+not in-process. See `02` §§1, 4, 8 for boundaries and hosted topology.
 
 ## 6. Spec-Driven Task Lifecycle (Kiro-style node type)
 
@@ -210,34 +247,29 @@ Implementation → Verification (diff/screenshot/test review, human or agent)
 Living docs updated in place; task graph marks node complete
 ```
 
-This mirrors exactly what we're doing with Genesis itself right now:
-this document is the "requirements" pass before a `design.md`/`tasks.md`
-follow-up — proving the model on our own process before building it.
+This document is the product/requirements baseline; its design, data model,
+identity, UI, archive, roadmap, and context strategy are decomposed into the
+indexed `02`–`09` specifications. M0 is already implemented; the next work is
+M1 per `08`, not another preliminary planning pass.
 
-## 7. Genesis Archive — Draft Format Spec
+## 7. Genesis Archive — portable `.gnx` scope
 
-(Full spec is its own follow-up doc; this is the shape.)
+The concrete v1 `.gnx` container, validation, and import rules are in
+`05-archive-format-spec.md`; this summary is not a second specification.
 
-- **Container:** a single `.gnx` file — a zip archive with a manifest.
-- **`manifest.json`:** format version, export scope (instance/org/project),
-  exported-at timestamp, source instance fingerprint, content inventory.
-- **`org/`:** org chart, roles, worker definitions (adapter type + config,
-  *not* credentials — credential refs only, resolved against the
-  importing instance's own vault).
-- **`knowledge/`:** memory entries, skills (with version history),
-  steering context docs — portable markdown/JSON, same spirit as how
-  Hermes skills are already just files.
-- **`tasks/`:** flows, specs, task history, audit log — enough to
-  reconstruct full project history on import, not just current state.
-- **`artifacts/`:** files/documents produced by workers, referenced by
-  task history.
-- **Secrets policy:** never included. Import re-links to credentials the
-  *importing* instance already has, or flags unresolved ones for the
-  user to supply — this is non-negotiable, not a configurable toggle.
-- **Partial export/import:** must support exporting one project or one
-  org, not only "everything," so teams can share a reusable template
-  (Paperclip Ready-Made Teams) without exporting their whole knowledge
-  base.
+- **Container:** one ZIP-based `.gnx` for one organization or project; the
+  manifest records format version, scope, source org/instance fingerprint,
+  timestamp, and content inventory.
+- **Contents:** org worker/workflow definitions and configuration,
+  task/history records, memory, skills, specs, and steering docs. Provider
+  credential references may be included, raw values never are.
+- **Excluded:** deployment accounts, password hashes, OIDC identities,
+  browser sessions, and org membership state. Human-worker references are
+  imported as unassigned placeholders for an authorized local user to map.
+- **Not disaster recovery:** import is additive and re-mints IDs. Full-instance
+  restore preserving IDs/memberships uses the protected M11 recovery snapshot
+  described in `02` §9 item 1, not `.gnx`.
+- **Out of v1:** artifact blobs and whole-instance portable `.gnx` export.
 
 ## 8. What Genesis Should Be Able to Do, End State
 
@@ -268,13 +300,10 @@ By the point this roadmap is "done" (subject to revision as we build):
 - Not shipping mobile or desktop clients in v1 — web UI first, by the
   user's own instruction; the other two are designed-for but not built
   until the engine + web UI are solid.
-- Not implementing every adapter on day one — ship with 1-2 reference
-  adapters (CLI, i.e. Claude Code or Codex, plus one more) that prove
-  the adapter contract is real, add the rest incrementally. (Note:
-  earlier drafts of this bullet said "Hermes + one more" — stale once
-  decision #4 below settled that Hermes isn't a dependency or
-  reference adapter at all; the adapter types that actually exist in
-  `02`/`03` are CLI, ACP, and human.)
+- Not implementing every adapter on day one — M2 proves the CLI contract
+  with Claude Code; M5 adds ACP; M6 adds the human adapter. Codex and further
+  adapters follow only after the interface is proven. Hermes is optional and
+  is not a core dependency (decision #4 below).
 - Not building a marketplace/ecosystem for third-party teams/skills in
   v1 — that's a plausible v2+ idea (Paperclip has one), explicitly
   deferred.
@@ -302,13 +331,14 @@ that used to live here):
    Postgres as originally assumed here). The web UI is TypeScript/
    React regardless of backend language choice — that was never actually
    in question.
-3. **Identity/org model: multi-org-capable data model from day one, but
-   single-org UI at first.** Every entity (worker, task, knowledge
-   record, archive) is scoped to an org ID from the first migration, even
-   though the v1 UI only ever shows you your own org. Avoids the
-   expensive later migration of bolting multi-tenancy onto a single-
-   tenant schema, and is required anyway by decision #1 (hosted mode
-   needs tenant isolation).
+3. **Identity/org model: one account per user per deployment, multiple orgs
+   from day one.** An account can be invited into any organization on the
+   platform and may create its own organization; membership is checked for
+   every org-scoped operation. The hosted service has one shared account
+   namespace; separate self-hosted installations are separate namespaces.
+   `identity.db` holds deployment-wide users, login identities, org registry,
+   and memberships; each org keeps isolated state/files. The web UI includes
+   organization switching and creation rather than assuming a single org.
 4. **Relationship to Hermes: independent — Genesis does not depend on
    Hermes as software.** *Revised from the first review*, which had
    proposed "adapter-contract-first, Hermes as the reference adapter
@@ -325,20 +355,26 @@ that used to live here):
    the actual product name, not just the repo/project name. Sub-product
    naming (e.g. the archive format, if it wants a name beyond `.gnx`)
    can still wait.
-6. **UI stack: React for web, Flutter for mobile and desktop.** Web
-   ships first per the user's priority. Mobile and desktop are a single
-   shared Flutter codebase with adaptive layouts rather than two separate
-   native builds — both are still pure thin clients of the Go engine API,
-   consistent with the engine-first principle (§2.3); no engine logic
-   lives in the Flutter app just because it's capable of running
-   standalone.
+6. **UI stack: React for web, Flutter for mobile and desktop.** Web ships
+   first. Mobile and desktop share one Flutter codebase with adaptive layouts.
+   Web and mobile are thin clients of the Go API; desktop is a thin client
+   when connected remotely and may launch a local `genesisd` in v3 (see `07`),
+   the only scoped exception. All authenticated surfaces use the same account,
+   org membership, and authorization model (`04`).
+
+7. **Account-linked OIDC — resolved by user; authentication methods are the
+   v1 baseline:** OIDC external identities attach to a user's deployment-wide
+   account, not to an org. v1 uses built-in password login plus
+   deployment-allowlisted OIDC; linking is explicit and never based only on
+   email. The org-specific mandatory-SSO policy is deferred. Security and
+   lifecycle detail is in `04-platform-identity-and-access-control.md`.
 
 ## 11. Planning Documents
 
 The planning documents are indexed in `README.md`: `02-architecture.md`,
-`03-data-model.md`, `05-archive-format-spec.md`, `06-ui-ux-web.md`,
-`07-ui-ux-flutter.md`, `08-roadmap.md`, and
-`09-context-efficiency-and-learning.md`. A dedicated native-runtime design
+`03-data-model.md`, `04-platform-identity-and-access-control.md`,
+`05-archive-format-spec.md`, `06-ui-ux-web.md`, `07-ui-ux-flutter.md`,
+`08-roadmap.md`, and `09-context-efficiency-and-learning.md`. A dedicated native-runtime design
 is deferred until v2 scoping begins; it is intentionally not a v1
 prerequisite. Security and hosted-operation gates remain tracked in the
 owning specifications and must close before the relevant deployment or

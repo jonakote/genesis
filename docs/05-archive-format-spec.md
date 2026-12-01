@@ -1,14 +1,11 @@
 # Genesis — Archive Format Spec (`.gnx`) v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Builds on `01-vision-and-
-> high-level-plan.md` §7 (the original sketch: zip container, manifest,
-> secrets-excluded, partial export) and `03-data-model.md` §1-§2 (the
-> concrete per-org file layout and SQLite schema this format actually
-> has to serialize). This doc replaces the sketch with the real shape.
-> Import is best-effort: unresolved items (collisions, mismatched
-> versions, held-back entries) become a reviewable "Import Review"
-> task graph rather than failing the whole import or getting silently
-> guessed at — agent-proposed, human-approved, never auto-applied.
+> Status: Portable archive scope is specified for M10. M0 storage and M1
+> identity decisions are resolved (`01`/`04`); account credentials, sessions,
+> identities, and membership state are intentionally outside `.gnx`. Org
+> archive import is additive and remaps identifiers; the instance disaster-
+> recovery snapshot is a separate M11 protected format (`02` §9 item 1). Archive
+> resource/safety tests remain an M10 implementation gate.
 
 ## 1. Container
 
@@ -96,21 +93,25 @@ code path that can emit a secret — this is enforced by construction
 ## 4. Partial Export/Import
 
 `export_scope` is one of:
-- **`instance`** — everything, all orgs. Only meaningful for an
-  admin-initiated full-instance backup/migration, not a normal user
-  action.
-- **`org`** — one org's full directory tree + its `state.db` contents.
+- **`org`** — one org's portable content. The manifest's `org_id` records
+  the source org; import creates or targets a destination org and remaps
+  entity IDs.
 - **`project`** — one project within an org (Paperclip's "Ready-Made
   Teams" use case: share a reusable setup without exporting the whole
   org's knowledge base). Filters `task_graphs`/`task_nodes` by
-  `project_slug` (`03`'s schema fix, below). **Resolved:** a project
-  export includes org-level memory/skills/steering **by default**
+  `project_slug` (`03`'s schema fix). **Resolved:** a project export
+  includes org-level memory/skills/steering **by default**
   (the project likely depends on shared context, and a template
   that's silently missing it is a worse failure mode than one that's
   slightly broader than strictly necessary) — but the export flow
   exposes an explicit toggle (`include_org_level: bool` in the export
   request, recorded in `manifest.json`) to go strict project-only when
   the user wants a narrower share. Not hardcoded either way.
+
+A whole-instance `.gnx` scope is **deferred**: v1 `.gnx` is org/project
+portable interchange, not account or disaster-recovery transport. The M11
+instance recovery snapshot preserves identity and org IDs and is a separate,
+protected recovery format (`02` §9 item 1); it is never imported additively.
 
 ## 5. Import Semantics
 

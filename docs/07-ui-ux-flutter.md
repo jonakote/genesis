@@ -1,14 +1,12 @@
 # Genesis — Flutter UI/UX v0.1 (Draft) — Mobile (v2) + Desktop (v3)
 
-> Status: **Planning only — no code yet.** Builds on `01` decision #6
-> (one shared Flutter codebase, adaptive layouts, both pure thin
-> clients of the Go engine API) and §4.6 (mobile = monitor+approve+
-> chat; desktop = full control-plane parity + local-first, meaning
-> desktop can **run the engine itself**, not just point at a remote
-> one). Sequenced after `06-ui-ux-web.md` deliberately — the engine
-> API, SSE event shapes, and screen information architecture are
-> already proven against a real client there; this doc reuses that
-> contract rather than re-deriving it.
+> Status: M0 storage is implemented; account and org behavior is resolved in
+> `01` §10 and `04`. Flutter remains post-v1 (mobile v2, desktop v3): all
+> Flutter clients use the same authenticated account and may access any org
+> in which that account has membership. Desktop local-first mode points to a
+> local deployment with its own account namespace; it is not a single-org UI
+> exception. SSE/package and platform packaging details are milestone-scoped
+> implementation spikes.
 
 ## 1. One Codebase, Two Shells
 
@@ -70,16 +68,17 @@ mobile-specific push service.
   one place in the whole system where a client is more than a thin
   client, and it's an explicit, scoped exception (`01` §4.6), not a
   precedent for adding engine logic to any other surface.
-- When running local-first, the single-org-auto-resolve login flow
-  (`06` §1) still applies — a local instance is just an org of one,
-  not a different UI mode.
+- When running local-first, the client signs into the local deployment and
+  lists its organizations/memberships. An installation with one org may
+  auto-navigate after login, but org selection and membership checks remain
+  available; `04` applies equally to local and hosted deployments.
 
 ## 4. Realtime & Data Layer (reuses `06`'s contract, different plumbing)
 
-- Same REST endpoints, same two SSE stream shapes (per-session,
-  per-graph — `06` §4) as web. Flutter has no native `EventSource`;
-  needs a package or a manual `http` streamed-response parser for SSE
-  (§6.1 — not evaluated yet).
+- Same REST endpoints and all three authenticated SSE stream shapes
+  (per-session, per-graph, per-org — `06` §4) as web. Flutter has no native
+  `EventSource`; it needs a package or a manual `http` streamed-response parser
+  (§6.1 — implementation spike at the start of mobile v2).
 - Push notifications (§2.1) are the one data-layer piece with no web
   equivalent — everything else in the data layer is identical to `06`
   §5's approach, just via Flutter's HTTP/state-management stack
@@ -111,24 +110,16 @@ a user driving Claude Code or Codex through Genesis entirely offline
 is a real, differentiated use case worth designing for deliberately,
 not a side effect.
 
-## 6. Open Questions From This Pass
+## 6. Deferred Flutter implementation checks (not user decisions)
 
-1. **SSE client approach in Flutter isn't chosen** — a package
-   (e.g. a maintained SSE client) vs. manually parsing `http`'s
-   streamed response body. Needs a quick spike once Flutter work
-   actually starts; not a design-level decision, just unresolved.
-2. **Bundled-binary packaging per platform** (§5.1) — how the Go
-   `genesisd` binary actually gets bundled into a Flutter desktop
-   build (Windows/macOS/Linux each have different bundling
-   conventions) isn't worked out; this is real packaging-pipeline
-   work, not a UI/UX question, but it blocks §5.1 shipping as
-   described.
-3. ~~**Push notification hook's exact trigger scope**~~ (§2.1) —
-   **resolved: fire for anything important, not just approvals.**
-   Trigger set: `human_approval` node created, a task node entering
-   `failed` status, a budget threshold crossed (e.g. 80%/100% of
-   ceiling), and a worker entering `error` status. All four route
-   through the same `hooks`-mechanism push-notification action type
-   (§2.1) — no separate code path per trigger. Per-user notification
-   preferences (mute a category) are a natural Settings-screen
-   addition once this ships, not required for the first version.
+1. **SSE client approach (v2 spike):** compare a maintained package with a
+   streamed-response parser for reconnection, cookie auth, and cancellation.
+   Flutter must support the three authenticated stream shapes in `06` §4.
+2. **Bundled-binary packaging (v3 gate):** prove lifecycle, signing, upgrades,
+   and data-directory permissions for each supported desktop OS before
+   shipping local-engine mode. This does not block v1 or mobile v2.
+3. **Push trigger scope — resolved for v2:** approval-created, task failure,
+   budget threshold, and worker error use one notification dispatcher. The
+   dispatch path must resolve each recipient's account and active org
+   membership; notifications carry no sensitive task contents. Per-user
+   category preferences may follow after initial delivery works.

@@ -1,13 +1,12 @@
 # Genesis — Context Efficiency & Learning Strategy v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Extends `01` §4.4
-> (knowledge, shared skills, RAG, self-improving skills), `02` §1a
-> (files + SQLite), `03` §3 (memory/skill formats) and §4 (adapter
-> boundary), and `08` (v1 adapters-only; native runtime in v2). This
-> spec distinguishes what Genesis can optimize around an external agent
-> in v1 from what requires control of the reasoning loop in v2. Learning
-> means governed improvement of reusable knowledge and procedures —
-> not silently training or changing a model.
+> Status: M0 storage is implemented and verified. The account/org model is
+> resolved in `01` §10/`04`; this document applies to v1 adapter-aware
+> context packaging and governed knowledge workflows, with full reasoning-loop
+> optimization deferred to the v2 native runtime. Remaining retrieval,
+> evaluation, and compaction choices are validation gates in their owning
+> milestones; learning remains reviewable and never silently mutates shared
+> knowledge.
 
 ## 1. Goals and Boundaries
 
@@ -233,7 +232,7 @@ default.
 Every promoted item records provenance (source session/task, author or
 worker, timestamp, scope, and approval actor where applicable). On a
 conflict, Genesis surfaces both versions and their provenance; it does
-not silently merge, matching `03` §5's refuse-and-surface approach.
+not silently merge, matching `03` §5.2's refuse-and-surface approach.
 Skills and steering changes are versioned so a bad promotion can be
 rolled back. Deletion/retention policy must also remove or redact
 associated derived summaries and indexes where required.
@@ -293,22 +292,26 @@ Measure efficiency and quality together:
   alongside token-cost changes. A token reduction that harms success
   or increases rework is not an optimization win.
 
-## 7. Open Questions From This Pass
+## 7. Deferred v2 gates and policy defaults
 
-1. **Which learning actions can ever be auto-approved?** Draft proposes
-   private, reversible low-risk memory only as an optional org policy;
-   shared skills/steering remain approval-gated. Revisit before the
-   native runtime ships, with concrete threat and usability examples.
-2. **Knowledge retention/deletion policy** — when a source session is
-   deleted or an org member leaves, determine how long derived memory,
-   summaries, and skill provenance remain and who can erase them.
-3. **Provider usage and cache metadata coverage** — inventory the
-   selected provider APIs/adapters during implementation; capability
-   varies, and the product must distinguish unavailable measurements
-   from zero usage/savings.
-4. **Evaluation harness and acceptance thresholds** — define representative
-   tasks and minimum quality criteria before claiming token/cost
-   optimization improves efficiency rather than merely reducing input.
+1. **Learning automation — safe v1/v2 baseline selected:** extracted changes
+   remain private drafts by default. No shared memory, skill, or steering
+   change is auto-promoted; skills and steering always require explicit human
+   approval. A future opt-in may auto-save reversible private memory only.
+   Validate this policy with concrete examples before enabling v2 learning.
+2. **Retention/deletion policy (v2 gate):** before shipping session deletion
+   or native learning, define how deletion/redaction propagates to derived
+   summaries, retrieval indexes, memory candidates, and skill provenance.
+   Do not silently retain sensitive derived content or silently erase shared
+   knowledge; provide a reviewable, auditable deletion workflow.
+3. **Provider usage/cache metadata (M9/v2 gate):** inventory supported APIs
+   and adapters during integration. Capability varies; report unavailable
+   measurements as unknown, never as zero.
+4. **Evaluation harness (v2 gate):** define representative tasks and minimum
+   quality/acceptance criteria before claiming token/cost optimization
+   improves efficiency rather than merely reducing input.
+
+None of these decisions or gates blocks M1 identity or M0/M1 implementation.
 
 ## 8. Research References
 

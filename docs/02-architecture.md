@@ -1,13 +1,15 @@
 # Genesis — Architecture v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Builds on `01-vision-and-
-> high-level-plan.md`'s Decisions Log (Go engine, independent native
-> runtime not depending on Hermes, React web / Flutter mobile+desktop,
-> multi-org schema from day one, self-host + hosted). Storage is
-> resolved as a Hermes-mirrored hybrid (files + embedded SQLite, §1a).
-> Hosted v1 is single-node on local POSIX storage (§9.5); validate the
-> chosen backend before launch. v1 is **adapters-only**
-> (§5): no native agent runtime, no ACP server, until v2.
+> Status: **M0 per-org storage foundation is implemented and verified on the
+> current Linux host.** The account/org model is resolved in `01` decision
+> #3 and `04`: deployment-wide accounts with cross-org memberships,
+> invitations, and user-created orgs; the user explicitly chose account-linked
+> OIDC identities. v1 auth baseline is built-in password login plus
+> deployment-allowlisted OIDC. This architecture separates `identity.db` from
+> per-org state/files. v1 remains adapters-only. The data/topology decisions
+> below define the implementation baseline; hosted POSIX, security, backup,
+> and adapter compatibility checks remain milestone-scoped release gates, not
+> blockers to starting M1.
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
@@ -25,7 +27,8 @@ genesis/
 ├── cmd/
 │   └── genesisd/            # the one binary: engine + API + scheduler
 ├── internal/
-│   ├── org/                 # orgs, users, RBAC, multi-tenant scoping
+│   ├── identity/              # deployment users, auth, org registry/membership
+│   ├── org/                   # org-scoped access and lifecycle (via identity)
 │   ├── worker/               # worker registry (native + adapter-backed)
 │   ├── providers/            # model provider registry — §3
 │   ├── adapters/             # CLI/ACP agent adapters — §4
@@ -68,51 +71,64 @@ that line rather than copying the word "files" too literally:
   otherwise. Every destructive file rewrite in Genesis goes through
   this, no exceptions — it's the actual backbone of "file-based," not a
   library choice.
-- **Defensive-read patterns ported too:** a sidecar `.lock` file per
-  data file (not locking the data file itself, so it stays atomically
-  replaceable), drift detection that refuses to silently clobber an
-  externally-edited file and snapshots a timestamped `.bak` first,
-  tolerant parsing with *logged* auto-repair for shape mismatches
-  rather than a hard crash, strict UTF-8 decoding (never a lossy
-  fallback that then gets persisted over the real bytes).
-- **Multi-org (decision #3) maps to directories, not a schema column.**
-  One org = one directory tree, exactly how Hermes profiles already
-  work (`~/.hermes/profiles/<name>/`):
+- **Defensive-read policy:** for memory files, Genesis uses a sidecar `.lock`
+  file (not locking the data file itself, so atomic replacement remains
+  possible); POSIX `flock` serialization is implemented on Linux, macOS,
+  and BSD targets. Other build targets currently have only process-local
+  memory locking and are not supported for concurrent engine processes.
+  Memory writes refuse stale edits and snapshot a timestamped `.bak` first;
+  reads require strict UTF-8. Tolerant parsing with logged auto-repair is
+  reserved for future structured formats with an explicit schema; M0 does
+  not repair unknown file shapes.
+- **Identity is deployment-wide; domain data is org-local.** One
+  `identity.db` at the `genesis-home/` root stores global users, password/OIDC
+  identities, sessions, org registry, invitations, and membership/role rows.
+  It is the only source for resolving `org_id` to a store directory and for
+  authorizing access. Each org has its own `state.db` and files. Do not store
+  global accounts or memberships in each org database, or trust an org ID in
+  a request without checking the authenticated user's active membership.
+  This matches the user's requirement: one account can join any permitted
+  org and create orgs; see `04` for lifecycle and security rules.
+- **Multi-org maps to directories, not an org_id column in every record.**
+  One org = one directory tree; a deployment may own many such trees:
   ```
   genesis-home/
+  ├── identity.db                 # users, identities, sessions, orgs, memberships
   └── orgs/
       └── <org_id>/
-          ├── memory/            # MEMORY.md-equivalent entries, per project
-          ├── skills/            # one dir per skill, SKILL.md + subdirs
-          ├── specs/             # requirements/design/tasks docs
-          ├── steering/          # persistent project context docs
-          ├── config.yaml        # org settings, provider aliases, policy
-          ├── state.db           # SQLite: task graphs, sessions, audit log, search
-          └── archives/          # exported/imported .gnx snapshots
+          ├── memory/             # MEMORY.md-equivalent entries, per project
+          ├── skills/             # one dir per skill, SKILL.md + subdirs
+          ├── specs/              # requirements/design/tasks docs
+          ├── steering/           # persistent project context docs
+          ├── config.yaml         # org settings, provider aliases, policy
+          ├── state.db            # org-local workers/tasks/sessions/audit/search
+          └── archives/           # portable .gnx exports/imports
   ```
 - **Hosted mode is the same logical layout, many times over** — one
-  `orgs/<org_id>/` tree per tenant. The v1 deployment is single-node:
-  one active `genesisd` instance owns the org-data root on a local POSIX
-  filesystem; validate locking, atomic rename, and fsync behavior on the
-  selected hosted platform before release.
-  SQLite WAL databases are never opened from multiple hosts and never
-  placed on NFS/SMB/shared network filesystems. V1 scales vertically;
-  active-active/horizontal storage sharing is not supported. Any later
-  multi-node design must use a proven single-owner routing protocol with
-  same-host storage, or replace the file/SQLite store with a supported
-  client-server database. Hosted tenant isolation still depends on
-  authorization and org-scoped store access, not file mode alone.
+  `identity.db` per hosted service deployment and one `orgs/<org_id>/` tree
+  per tenant. The v1 deployment is single-node: one active `genesisd` instance
+  owns the root on a local POSIX filesystem; validate locking, atomic rename,
+  and fsync behavior on the selected hosted platform before release.
+  SQLite WAL databases are never opened from multiple hosts and never placed
+  on NFS/SMB/shared network filesystems. V1 scales vertically; active-active/
+  horizontal storage sharing is unsupported. Any later multi-node design must
+  use proven single-owner routing with same-host storage, or replace the
+  file/SQLite store with a supported client-server database. Tenant isolation
+  depends on authorization and org-scoped store access, not file mode alone.
 
-## 2. Core Data Model (sketch — full schema is its own doc later)
+## 2. Core Data Model (overview — schema contracts in `03` and `04`)
 
-Every record below is scoped under one org's directory tree (§1a), and
-each row notes which half of the hybrid actually holds it.
+Deployment-wide identity and org-registry records live in `identity.db` and
+are specified in `04`; records in the table below live within one org's
+`state.db` or files tree (`03`). An org store is opened only after the
+identity service has authorized the caller's membership.
 
 | Entity | Storage | Purpose |
 |---|---|---|
-| `orgs`, `users`, `memberships` | files (`config.yaml` + an org index) | Multi-tenant identity + RBAC roles. |
+| `users`, `password_credentials`, `external_identities`, `sessions`, `org_registry`, `org_memberships`, `invitations` | deployment `identity.db` | Account authentication, organization registry and membership/RBAC; exact lifecycle in `04`. |
 | `workers` | SQLite | Any registered v1 agent: `kind='adapter'`, `adapter_type` (`cli`/`acp`/`human`), config, org-scoped permissions. Native workers and any MCP-specific worker type are deferred/not in v1. |
-| `provider_credentials` | encrypted envelope files (`0600`), never archived | Per-org (or per-user, scoped) model-provider credentials; AES-256-GCM data encryption with an external KMS/key provider — see `03` §3.6. Never exported in archives (decision in `01`, §7). |
+| `provider_credentials` | per-org encrypted envelope files (`0600`), never archived | v1 model-provider credentials are owned by an org and granted to selected workers/roles; account-private credentials are deferred. AES-256-GCM plus external KMS/key provider — see `03` §3.6. Never exported in archives (`01` §7). |
+| `sessions` / messages | per-org SQLite (+ JSONL transcript dumps, Hermes-style) | Agent conversation threads linked to workers/tasks. Browser login sessions are separate records in deployment `identity.db` (`04`). |
 | `model_aliases` | `config.yaml` | User-defined short names → provider + model + optional custom `base_url`. |
 | `task_graphs` / `task_nodes` | SQLite | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
 | `specs` | files (`specs/`) | Kiro-style `requirements` / `design` / `tasks` documents attached to a spec-type node — markdown, human-editable, like the rest of the files half. |
@@ -276,45 +292,44 @@ unresolved for the user to supply.
 
 ## 8. Deployment Topologies
 
-- **Self-host:** single `genesisd` binary, zero external services —
-  the hybrid store (§1a) is files + an embedded SQLite file, so there's
-  no second container to run. One org directory under `genesis-home/`,
-  no billing/tenant-isolation UI surfaced (even though the layout
-  already supports more than one).
-- **Hosted v1:** same binary and per-org layout, but one active
-  `genesisd` deployment on one host with the org-data root on that host's
-  local POSIX filesystem. V1 is vertically scaled and single-node;
-  active-active and shared network filesystems are unsupported. Use the
-  same `.gnx` scheduled backup mechanism (§9.1) and off-host object
-  storage for disaster recovery. A failover process may start only after
-  the prior owner is stopped and the storage is safely reattached; never
-  mount a WAL database for concurrent access from another host. HA and
+- **Self-host:** one `genesisd` binary, zero required external services.
+  A deployment can contain multiple org directories and multiple local user
+  accounts; bootstrap creates the initial owner/account/org, after which the
+  user can invite others or create additional orgs. OIDC and email delivery
+  are optional in an offline/local installation; operator CLI recovery is
+  documented in `04`. No hosted billing controls are surfaced.
+- **Hosted v1:** same binary and per-org layout, plus one deployment-wide
+  `identity.db`, on one host with local POSIX storage. V1 is vertically
+  scaled and single-node; active-active and shared network filesystems are
+  unsupported. Scheduled instance recovery snapshots use the same scheduler,
+  retention job, and off-host object-storage target as `.gnx` exports, but
+  include protected identity state and preserve IDs; `.gnx` remains a portable
+  additive import format and is not disaster recovery. Identity backup must
+  be encrypted and access-controlled before off-host storage. HA and
   horizontal scale require a separate design/release gate.
 
 ## 9. Open Questions From This Pass
 
-1. **Hosted-mode backup/snapshot strategy — resolved: reuse the `.gnx`
-   archive exporter as the backup mechanism, don't build a second
-   system.** A scheduled hook (§1's `internal/scheduler` — this is
-   literally a user of machinery we're already building, not bespoke
-   ops tooling) runs a per-org `.gnx` export on a cadence, written to
-   S3-compatible object storage (MinIO for self-host if off-box backup
-   is wanted, a real bucket for hosted). Tiered retention — daily for
-   7 days, weekly for 4 weeks, monthly for 6 months. Restore is just
-   importing an older snapshot, which is already org-scoped by
-   construction (import only ever touches the org directory it's
-   importing into), so "restore org X without touching its neighbors"
-   isn't new work. The SQLite half of each snapshot is taken via
-   SQLite's backup API / `VACUUM INTO`, not a raw file copy, so it's
-   point-in-time-consistent even with concurrent writers under WAL.
-   **Real gap this surfaces:** `provider_credentials` is excluded from
-   every `.gnx` export on purpose (§3.3), so this backup strategy does
-   **not** protect secrets — a restored org comes back with zero
-   working model connections until credentials are re-entered.
-   Decided: accept that for v1 (credentials are cheap to re-enter;
-   backups are about knowledge/work history, not secrets) rather than
-   build a second, separately-encrypted secrets-backup path. That's a
-   deliberate v1 non-goal, not a silently dropped requirement.
+1. **Hosted-mode backup/recovery — resolved design; M11 gate.** Reuse the
+   scheduler, retention job, and off-host storage target, with a proposed
+   default retention of daily 7 days, weekly 4 weeks, monthly 6 months
+   (tuneable by deployment policy). Distinguish two products: portable
+   per-org `.gnx` exports/imports (identity and credentials excluded; imported
+   records receive new IDs) and a protected **instance recovery snapshot**
+   (identity database plus all org state/files, preserving IDs and
+   memberships). The snapshot protocol must capture a consistent deployment
+   state under a coordinated backup lock/maintenance boundary; use SQLite's
+   online backup API for each database and a journaled recovery manifest for
+   the files/database set. Encrypt and access-control the whole identity-
+   bearing snapshot before off-host storage; fail closed if backup protection
+   is unavailable. Restoring an instance snapshot is an explicit recovery
+   operation, never ordinary `.gnx` import. Restore requires the matching
+   `identity.db` and org data set; `.gnx` remains useful for portable migration
+   or repopulating an org's content but cannot restore account credentials or
+   memberships. Credentials remain excluded from both formats and must be
+   re-entered/relinked. M11 must prove point-in-time consistency, crash
+   recovery, identity protection, retention, and restore without cross-org
+   loss.
 2. Exact ACP library/SDK to build on for the Go server+client
    implementation (§4.2) — **resolved**: Go ACP tooling is more mature
    than assumed; `coder/acp-go-sdk` has a working Claude Code bridge
@@ -346,18 +361,17 @@ unresolved for the user to supply.
 
 ## 10. Current Planning Set and Deferred Work
 
-The v1 planning set is indexed in the repository `README.md`, including
-`09-context-efficiency-and-learning.md`. The architecture and data model
-remain planning baselines, not proof of production readiness. The
-credential envelope is specified in `03-data-model.md` §3.6 and its
-at-rest decision/gates are summarized in §5. Credential persistence
+The v1 planning set is indexed in `README.md`, including the full
+`04-platform-identity-and-access-control.md` and
+`09-context-efficiency-and-learning.md` specs. `04` owns account/auth/RBAC
+rules; `03` owns per-org schema/files. The architecture and data model define
+the implementation baseline, not production readiness. Credential persistence
 remains gated on implementation tests for wrapping-key access, rotation,
-backup/restore, and recovery. Validate the local-filesystem
-contract on the chosen hosted platform before launch; multi-node/active-
-active operation is outside v1 and requires a separate storage design.
-The adapter feasibility spike and M0 acceptance checks are listed in
-`08-roadmap.md`.
+backup/restore, and key recovery; hosted POSIX, instance-backup, OIDC/email,
+and adapter security gates are assigned to M1, M2, M9, or M11 in `08` and the
+owning spec. Multi-node/active-active operation is outside v1. The adapter
+feasibility spike and M0 acceptance checks are listed in `08-roadmap.md`.
 
-Revisit `04-native-runtime.md` only when v2 scope begins (§5); native
-runtime design is intentionally not a v1 prerequisite. This remains
-planning-only until implementation is approved.
+A native-runtime design is deferred until v2 scope begins (§5); it is not a
+v1 prerequisite. Implement against the milestone plan, and do not treat this
+architecture as a production-readiness claim.

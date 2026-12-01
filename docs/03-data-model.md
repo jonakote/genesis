@@ -1,17 +1,31 @@
 # Genesis — Data Model & Adapter Interface v0.1 (Draft)
 
-> Status: **Planning only — no code yet.** Builds on `02-architecture.md`
-> §1a (files + embedded SQLite hybrid, one directory tree per org) and
-> the adapters-only v1 scope (§5 there). This doc makes both halves of
-> the hybrid concrete: the actual SQLite schema, the actual file
-> formats, and the `WorkerAdapter` Go interface in full. The event
-> payload contract was resolved in `06-ui-ux-web.md` §4; memory drift
-> handling is resolved below. The credential-protection direction is
-> resolved in §5, item 4: AES-256-GCM envelope encryption with an
-> external key manager; KMS-adapter selection and verification of key
-> rotation/recovery remain implementation gates.
+> Status: **M0 per-org storage foundation is implemented and verified on the
+> current Linux host.** The account model is resolved in `01` §10 and fully
+> specified in `04`: a deployment-wide user account can join/create multiple
+> orgs, with password and explicitly linked OIDC identities. The M0 `state.db`
+> remains org-local; M1 adds the separate root `identity.db` described here
+> and in `04`. Credential persistence remains disabled pending key-provider
+> validation. This is not a production-readiness claim.
 
-## 1. Per-Org Layout (concrete)
+## 1. Deployment and Per-Org Layout (concrete)
+
+One deployment root owns an `identity.db` for global accounts, login
+identities, sessions, organization registry, memberships, and invitations;
+M1 schema/lifecycle are specified in `04`. M0's tested `internal/store`
+currently manages each org's `state.db`; M1 must add the identity store and
+resolve org authorization before opening an org store.
+
+```
+genesis-home/
+├── identity.db                 # deployment-wide authentication/registry (M1)
+└── orgs/
+    └── <org_id>/                # one independent tree per organization
+```
+
+Every `org_id` is a 1–64 character ASCII identifier containing only
+letters, digits, `_`, and `-`; reject any other value before building a
+filesystem path. This keeps org routing inside the `orgs/` root.
 
 ```
 genesis-home/orgs/<org_id>/
@@ -49,6 +63,12 @@ refuse the write rather than guess at a merge (§5.2 has the exact
 mechanism), surfacing it for manual reconciliation instead.
 
 ## 2. SQLite Schema (`state.db`, one file per org)
+
+This schema contains **agent/runtime sessions** (`sessions` and `messages`),
+not browser login sessions. Authentication, accounts, OIDC identities,
+organization registry, memberships, and invitations live only in the separate
+deployment-wide `identity.db` specified in `04`; M1 adds that store and the
+authorization boundary before exposing org data APIs.
 
 ### 2.1 Tables
 
@@ -179,7 +199,8 @@ CREATE TABLE skill_usage (
     last_used_at   TEXT
 );
 
--- Record of what left/came in via the archive service (02 §6, §9.1).
+-- Record of per-org portable exports/imports (02 §6); not identity or
+-- full-instance disaster-recovery snapshots (02 §9 item 1).
 CREATE TABLE archive_snapshots (
     id          TEXT PRIMARY KEY,
     kind        TEXT NOT NULL CHECK (kind IN ('manual_export', 'scheduled_backup', 'import')),
@@ -192,6 +213,12 @@ CREATE TABLE schema_migrations (
     applied_at   TEXT NOT NULL
 );
 ```
+
+Because these are external-content FTS5 tables, migrations also install
+insert/update/delete triggers for `messages_fts` and `audit_log_fts`.
+Without those triggers, direct writes to the base tables would leave the
+search indexes stale; M0 tests must verify index creation and query/update
+behavior.
 
 ### 2.2 Migration strategy
 
@@ -279,8 +306,11 @@ memory:
 
 ### 3.6 Credentials (`credentials/<provider_slug>-<cred_id>.yaml`)
 
-One file per credential, written atomically with mode `0600`, never
-included in `.gnx` exports or scheduled `.gnx` backups. File contents
+One file per org credential, written atomically with mode `0600`, never
+included in portable `.gnx` exports or per-org scheduled `.gnx` exports.
+The protected M11 instance-recovery snapshot also excludes provider
+credential envelopes; recovering an instance requires re-entering or
+relinking these secrets. File contents
 are a versioned encrypted envelope, not plaintext YAML:
 
 ```yaml
@@ -337,10 +367,11 @@ binding is still mandatory even if the provider lacks that capability.
   rewrite. If the external KMS is unavailable or the key is lost, fail
   closed and require key recovery or credential re-entry—never overwrite
   an unreadable envelope.
-- `.gnx` archives and scheduled `.gnx` backups continue to exclude
-  credential files. The encryption key is external and is never exported.
-  Restoring an org therefore requires credentials to be re-entered or
-  relinked, as already specified in `02` §9.1.
+- Portable `.gnx` exports and the protected instance-recovery snapshot both
+  exclude credential files and key material. Restore requires credentials to
+  be re-entered or relinked. The instance snapshot and its identity database
+  must still be encrypted/access-controlled as a whole because they contain
+  password hashes and organizational data; see `02` §9 item 1.
 
 The AES-256-GCM + wrapped data-key envelope follows standard authenticated
 encryption and envelope-encryption patterns; see [AWS KMS cryptography
@@ -477,7 +508,44 @@ graph API every other worker type's events flow through).
   schema doesn't need a breaking migration when v2 adds it, but nothing
   constructs one in v1.
 
-## 5. Open Questions From This Pass
+## 5. Memory Read/Write Contract
+
+This is the concrete file-level contract used by M0 storage and the memory
+editor. Memory files remain human-readable and directly editable, but all
+Genesis writes go through the storage service; UI and adapter callers must
+not mutate files out of band.
+
+### 5.1 Reads and format validation
+
+- Read bytes and require strict UTF-8; do not silently replace invalid bytes.
+- Parse a file as `§`-delimited entries (`03` §3.1), preserving entry order.
+  Validate that each entry and the full file fit the configured character
+  budget. Unknown/free-form shapes are not auto-repaired.
+- Resolve paths beneath the org's approved `memory/` root, reject traversal
+  and symlink escapes, and use the per-file sidecar lock for coordinated
+  readers/writers. POSIX builds use `flock`; the documented non-POSIX
+  fallback is process-local and does not support multiple engine processes.
+
+### 5.2 Writes, drift detection, and recovery
+
+- A caller supplies the version/hash returned by its last read. Acquire the
+  sidecar lock, reread and validate the current file, then compare versions;
+  reject a stale write rather than overwrite an intervening editor's changes.
+- On drift or invalid external edits, preserve a timestamped private `.bak`
+  snapshot and return a conflict with the recovery path. Do not merge, repair,
+  or discard unknown text automatically; reconciliation is an explicit
+  read-and-add operation.
+- Validate UTF-8, delimiter structure, entry/file character budgets, and path
+  safety before mutation. A rejected write leaves the original file unchanged.
+- Successful writes use temp-file → write → fsync → atomic rename and the
+  existing mode/permission policy in `02` §1a. Sidecar locks are not replaced
+  with the data file. No caller can bypass this primitive through the API.
+
+The storage service does not claim one ACID transaction across SQLite and
+filesystem writes. Any feature that updates both must add a journal/recovery
+protocol, as the archive importer does in `05` §5.
+
+## 6. Open Questions From This Pass
 
 1. **Message/event schema versioning** — **resolved in
    `06-ui-ux-web.md` §4**: concrete per-`Kind` payload types
