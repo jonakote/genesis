@@ -3,11 +3,12 @@
 > Status: **M1 account/org/linkage decisions are resolved.** One account exists
 > per user within a Genesis deployment, can hold memberships in multiple
 > organizations, and can create an organization. User-authored requirement:
-> OIDC identity is linked to the account, not an org. The v1 implementation
-> baseline is password login plus allowlisted account-linked OIDC; issuer
-> configuration and email-delivery mechanics are M1 implementation gates, not
-> further product choices. This design extends `01` decisions #1/#3/#7, `02`
-> §1a, `03`'s per-org stores, and `08` M1. Implementation has not yet begun.
+> OIDC identity is linked to the account, not an org. The local implementation
+> now includes password accounts and sessions, allowlisted OIDC login and
+> explicit account linking. M1 exit criteria are not all verified; deployment
+> configuration is operator-only via `GENESIS_OIDC_PROVIDERS`. Remote provider
+> configuration is out of scope for now. This design extends `01` decisions
+> #1/#3/#7, `02` §1a, `03`'s per-org stores, and `08` M1.
 
 ## 1. Scope and identity boundary
 
@@ -285,6 +286,36 @@ per-org DDL, adapter/session records, and file formats live in
 `03-data-model.md`. OIDC issuer client secrets and email-provider credentials
 stay outside `identity.db`. The authenticated API must validate membership
 before opening an org store.
+
+### Local OIDC provider configuration
+
+OIDC is disabled when `GENESIS_OIDC_PROVIDERS` is unset or empty. To enable it,
+set this environment variable for `genesisd serve` with a JSON array of
+operator-configured providers. Store the client secret in the deployment's
+local secret mechanism; do not commit it or put it in browser input. No remote
+provider configuration is supported.
+
+```json
+[
+  {
+    "id": "company",
+    "name": "Company login",
+    "issuer": "https://identity.example.org",
+    "client_id": "YOUR_CLIENT_ID",
+    "client_secret": "LOAD_FROM_LOCAL_SECRET_STORE",
+    "redirect_url": "https://genesis.example.org/auth/oidc/company/callback",
+    "allowed_hosts": ["identity.example.org", "keys.example.org"]
+  }
+]
+```
+
+`allowed_hosts` is optional; the issuer host is always allowed. Add every
+separate authorization, token, or JWKS host explicitly. All OIDC endpoints
+must use HTTPS on port 443 and may not resolve to private, loopback, link-local,
+or unspecified IP addresses. Provider
+IDs use lowercase letters, digits, `-` or `_`, and must match the callback
+path. Browser requests can select only a configured provider ID; they cannot
+supply an issuer or discovery URL.
 
 ## 5. M1 exit criteria
 

@@ -1,24 +1,26 @@
 # Genesis — Data Model & Adapter Interface v0.1 (Draft)
 
-> Status: **M0 per-org storage foundation is implemented and verified on the
-> current Linux host.** The account model is resolved in `01` §10 and fully
-> specified in `04`: a deployment-wide user account can join/create multiple
-> orgs, with password and explicitly linked OIDC identities. The M0 `state.db`
-> remains org-local; M1 adds the separate root `identity.db` described here
-> and in `04`. Credential persistence remains disabled pending key-provider
-> validation. This is not a production-readiness claim.
+> Status: M0 per-org storage is implemented and verified on the current Linux
+> host. The account model is resolved in `01` §10 and implemented as specified
+> in `04`: deployment-wide accounts can join/create multiple orgs, with
+> password and explicitly linked OIDC identities. Each org retains an isolated
+> `state.db`; the deployment owns a separate `identity.db`. Provider secret
+> payloads are assigned to the future `genesis-vault` boundary; engine-side
+> references only are planned. Vault storage/key-provider controls are not
+> implemented or validated. This is not a production-readiness claim.
 
 ## 1. Deployment and Per-Org Layout (concrete)
 
 One deployment root owns an `identity.db` for global accounts, login
 identities, sessions, organization registry, memberships, and invitations;
-M1 schema/lifecycle are specified in `04`. M0's tested `internal/store`
-currently manages each org's `state.db`; M1 must add the identity store and
-resolve org authorization before opening an org store.
+its schema/lifecycle are specified in `04` and implemented in
+`genesis-engine/internal/identity`. Each org's `state.db` is managed by
+`genesis-engine/internal/store`;
+the identity service must authorize membership before the org store is opened.
 
 ```
 genesis-home/
-├── identity.db                 # deployment-wide authentication/registry (M1)
+├── identity.db                 # deployment-wide authentication/registry
 └── orgs/
     └── <org_id>/                # one independent tree per organization
 ```
@@ -29,9 +31,7 @@ filesystem path. This keeps org routing inside the `orgs/` root.
 
 ```
 genesis-home/orgs/<org_id>/
-├── config.yaml
-├── credentials/                  # encrypted envelope files, 0600, never archived
-│   └── <provider_slug>-<cred_id>.yaml
+├── config.yaml                  # non-secret org config; opaque vault refs only
 ├── memory/
 │   ├── org.md                    # org-wide memory
 │   ├── project-<slug>.md         # per-project memory
@@ -65,10 +65,10 @@ mechanism), surfacing it for manual reconciliation instead.
 ## 2. SQLite Schema (`state.db`, one file per org)
 
 This schema contains **agent/runtime sessions** (`sessions` and `messages`),
-not browser login sessions. Authentication, accounts, OIDC identities,
+no browser login sessions. Authentication, accounts, OIDC identities,
 organization registry, memberships, and invitations live only in the separate
-deployment-wide `identity.db` specified in `04`; M1 adds that store and the
-authorization boundary before exposing org data APIs.
+deployment-wide `identity.db` specified in `04`; that store and the
+membership-authorization boundary are implemented before org data is exposed.
 
 ### 2.1 Tables
 
@@ -102,6 +102,9 @@ CREATE TABLE task_nodes (
     parent_node_id    TEXT REFERENCES task_nodes(id),      -- NULL = root
     node_type         TEXT NOT NULL CHECK (node_type IN ('spec', 'conductor', 'tool_call', 'human_approval')),
     status            TEXT NOT NULL DEFAULT 'pending',       -- pending|running|blocked|done|failed
+    title             TEXT NOT NULL DEFAULT 'Task step',
+    input_text        TEXT NOT NULL DEFAULT '',              -- user-authored instructions for this node
+    position          INTEGER NOT NULL DEFAULT 0,            -- stable order for linear graphs
     depends_on_json   TEXT NOT NULL DEFAULT '[]',            -- array of task_node ids
     checkpoint_json   TEXT NOT NULL DEFAULT '{}',            -- resumable state for replay-from-step
     worker_id         TEXT REFERENCES workers(id),
@@ -208,6 +211,20 @@ CREATE TABLE archive_snapshots (
     created_at  TEXT NOT NULL
 );
 
+-- Durable, organization-scoped run history for task-graph attempts.
+-- This is not a session transcript or a complete event/audit log.
+CREATE TABLE task_graph_runs (
+    id            TEXT PRIMARY KEY,
+    graph_id      TEXT NOT NULL REFERENCES task_graphs(id),
+    status        TEXT NOT NULL CHECK (status IN ('running', 'completed', 'failed')),
+    triggered_by  TEXT NOT NULL,       -- identity user id
+    error_message TEXT,
+    results_json  TEXT NOT NULL DEFAULT '[]', -- bounded taskgraph.Result array
+    started_at    TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX idx_task_graph_runs_graph ON task_graph_runs(graph_id, started_at);
+
 CREATE TABLE schema_migrations (
     version      INTEGER PRIMARY KEY,
     applied_at   TEXT NOT NULL
@@ -220,10 +237,30 @@ Without those triggers, direct writes to the base tables would leave the
 search indexes stale; M0 tests must verify index creation and query/update
 behavior.
 
+**Current M3 execution boundary:** the authenticated run API writes a
+`running` record before invoking the configured executor, then stores bounded
+partial/final outputs and a sanitized terminal status in `task_graph_runs`.
+The history endpoint requires authentication and active org membership and
+returns up to 20 records per graph; final records are retained up to 100 per
+org database. Persisted outputs are unredacted and visible to any authorized org
+member through the history endpoint; worker commands must not emit credentials
+or other secrets. A process crash can leave a `running` record; stale-run recovery,
+retention controls, pagination, and detailed audit events remain future work.
+The run path does not update `task_nodes.status`/`checkpoint_json`, create
+`sessions`/`messages`, or append to `audit_log`.
+
+The regular `genesisd serve` path injects no executor, and the demo rejects
+runs. An operator can explicitly configure the local command adapter, but it
+is a trusted subprocess—not a security sandbox—and shares the engine OS user's
+filesystem and network privileges. Do not enable it for untrusted or
+multi-tenant workloads. Run history is not a complete durable workflow state;
+side-effect idempotency, crash recovery, isolation, and audit semantics remain
+required before production worker execution.
+
 ### 2.2 Migration strategy
 
 Numbered `.sql` files embedded in the Go binary via `embed.FS`
-(`internal/store/migrations/0001_init.sql`, `0002_...sql`, ...). A
+(`genesis-engine/internal/store/migrations/0001_init.sql`, `0002_...sql`, ...). A
 minimal homegrown runner (no `golang-migrate` dependency needed for
 this scale) checks `schema_migrations`, applies anything missing, in a
 single transaction per migration.
@@ -304,14 +341,17 @@ memory:
   char_budget_per_file: 2200
 ```
 
-### 3.6 Credentials (`credentials/<provider_slug>-<cred_id>.yaml`)
+### 3.6 Vault-owned secrets (future contract)
 
-One file per org credential, written atomically with mode `0600`, never
-included in portable `.gnx` exports or per-org scheduled `.gnx` exports.
-The protected M11 instance-recovery snapshot also excludes provider
-credential envelopes; recovering an instance requires re-entering or
-relinking these secrets. File contents
-are a versioned encrypted envelope, not plaintext YAML:
+Secret values and encrypted envelopes belong to `genesis-vault`, not to
+`genesis-home/orgs/<org_id>/`. Engine records may retain opaque vault reference
+IDs and non-secret scope metadata only. No vault API or credential persistence
+is implemented yet. The versioned engine-to-vault contract must define service
+authentication, tenant/worker scope, lease or proxy semantics, revocation, and
+audit before secret use is enabled; secret values must never be returned to the
+UI or included in ordinary engine API responses.
+
+The vault's encrypted storage may use a versioned envelope, for example:
 
 ```yaml
 format_version: 1
@@ -324,7 +364,7 @@ key_id: <opaque-key-reference>
 aad_version: 1
 ```
 
-Implementation contract:
+Future vault implementation contract (owned by `genesis-vault`):
 
 ```go
 type KeyProvider interface {
@@ -347,12 +387,12 @@ binding is still mandatory even if the provider lacks that capability.
   cryptographic primitives.
 - Wrap the data key through a `KeyProvider` interface backed by an
   external KMS/secret-management system; persist only the wrapped key,
-  opaque key reference, nonce, and ciphertext. Never store the plaintext
-  data key or master key beside the credential file. Hosted deployments
-  must use a managed KMS identity with least-privilege permissions.
-  Self-hosted operators must configure a supported external key provider;
-  if unavailable, credential persistence fails closed rather than
-  falling back to plaintext.
+  opaque key reference, nonce, and ciphertext in vault-owned storage. Never
+  store the plaintext data key or master key beside a secret record. Hosted
+  deployments must use a managed KMS identity with least-privilege permissions.
+  Self-hosted operators must configure a supported external key provider; if
+  unavailable, credential persistence fails closed rather than falling back
+  to plaintext.
 - Bind AES-GCM additional authenticated data (AAD) to immutable context
   such as org ID, credential ID, provider slug, and envelope version.
   This prevents ciphertext/envelope substitution across tenants or
@@ -367,11 +407,13 @@ binding is still mandatory even if the provider lacks that capability.
   rewrite. If the external KMS is unavailable or the key is lost, fail
   closed and require key recovery or credential re-entry—never overwrite
   an unreadable envelope.
-- Portable `.gnx` exports and the protected instance-recovery snapshot both
-  exclude credential files and key material. Restore requires credentials to
-  be re-entered or relinked. The instance snapshot and its identity database
-  must still be encrypted/access-controlled as a whole because they contain
-  password hashes and organizational data; see `02` §9 item 1.
+- Portable `.gnx` exports may carry opaque non-secret vault reference metadata,
+  but must exclude secret values, ciphertext, wrapping keys, and key material.
+  Engine instance-recovery artifacts follow the same rule; vault backups, if
+  introduced, are a separate encrypted operator-controlled process. Restored
+  references may not resolve and require explicit re-linking. Engine identity
+  backups still require whole-snapshot encryption/access control because they
+  contain password hashes and organizational data; see `02` §9 item 1.
 
 The AES-256-GCM + wrapped data-key envelope follows standard authenticated
 encryption and envelope-encryption patterns; see [AWS KMS cryptography

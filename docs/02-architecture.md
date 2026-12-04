@@ -1,50 +1,69 @@
 # Genesis — Architecture v0.1 (Draft)
 
-> Status: **M0 per-org storage foundation is implemented and verified on the
-> current Linux host.** The account/org model is resolved in `01` decision
-> #3 and `04`: deployment-wide accounts with cross-org memberships,
-> invitations, and user-created orgs; the user explicitly chose account-linked
-> OIDC identities. v1 auth baseline is built-in password login plus
-> deployment-allowlisted OIDC. This architecture separates `identity.db` from
-> per-org state/files. v1 remains adapters-only. The data/topology decisions
-> below define the implementation baseline; hosted POSIX, security, backup,
-> and adapter compatibility checks remain milestone-scoped release gates, not
-> blockers to starting M1.
+> Status: M0 per-org storage is implemented and verified on the current Linux
+> host. The account/org model is resolved in `01` decision #3 and `04`:
+> deployment-wide accounts with cross-org memberships, invitations, and
+> user-created orgs; the user explicitly chose account-linked OIDC identities.
+> v1 auth is built-in password login plus deployment-allowlisted OIDC. The
+> monorepo now has independent Go modules for `genesis-engine`, `genesis-ui`,
+> and `genesis-vault`; the UI proxies only allowlisted API/OIDC callback paths
+> to the engine. Vault is compile-only scaffolding with no secret service or
+> API. Hosted POSIX, security, backup, and adapter checks remain milestone-
+> scoped gates, not blockers to independent component builds.
 
 ## 1. Service Decomposition (Go, modular monolith first)
 
-Ship as **one Go binary with internal module boundaries**, not
-microservices, for v1 — easiest to self-host (matches Hermes/Paperclip's
-own single-process-ish deployment story) and easiest for the hosted
-multi-tenant case to start as "one process per shard" before any
-service splitting is justified. Internal packages are built as if they
-*could* become separate services later (clean interfaces, no shared
-mutable state across package boundaries), so splitting is a deployment
-change, not a rewrite, if/when scale demands it.
+Keep one Go binary for the engine in v1; it is a modular monolith with
+internal package boundaries, not a distributed set of engine microservices.
+`genesis-ui` is a separately buildable client/proxy module. `genesis-vault` is
+also a separate build module, but currently only a fail-closed compile scaffold;
+its service implementation and engine contract await security review. This keeps
+the engine easy to self-host while allowing the UI and future secret service to
+be built and deployed independently when their contracts and security controls
+are ready. Engine packages should use clean interfaces with no shared mutable
+state so later process separation is a deployment change, not a rewrite.
+
+Target monorepo ownership layout:
 
 ```
-genesis/
-├── cmd/
-│   └── genesisd/            # the one binary: engine + API + scheduler
-├── internal/
-│   ├── identity/              # deployment users, auth, org registry/membership
-│   ├── org/                   # org-scoped access and lifecycle (via identity)
-│   ├── worker/               # worker registry (native + adapter-backed)
-│   ├── providers/            # model provider registry — §3
-│   ├── adapters/             # CLI/ACP agent adapters — §4
-│   ├── runtime/              # the native agent runtime — §5
-│   ├── taskgraph/            # flows, task nodes, checkpoints, branching
-│   ├── spec/                 # Kiro-style requirements/design/tasks artifacts
-│   ├── conductor/             # goal decomposition, acceptance-criteria checks
-│   ├── knowledge/            # memory, skills, steering context, RAG
-│   ├── policy/               # approval gates, budgets, audit log
-│   ├── scheduler/            # cron-equivalent + hooks (event triggers)
-│   ├── archive/              # .gnx export/import — §6
-│   ├── api/                  # REST/GraphQL handlers + realtime (WS/SSE)
-│   └── store/                # the hybrid storage layer — §1a
-├── web/                      # React app (separate module/build, v1)
-└── app/                      # Flutter app — mobile + desktop targets (v2/v3)
+genesis/                         # one Git repository; no nested repos
+├── genesis-ui/                  # clients; current web prototype and API proxy
+├── genesis-engine/              # Go API, identity, workflow engine
+├── genesis-vault/               # future secret service; build scaffold only today
+├── contracts/                   # versioned UI↔engine and future engine↔vault APIs
+└── docs/                        # product and architecture specifications
 ```
+
+Target Go package layout inside `genesis-engine/`:
+
+```
+genesis-engine/
+├── cmd/genesisd/                 # engine API + scheduler binary
+└── internal/
+    ├── api/                       # versioned HTTP API surface and routing
+    ├── identity/                  # deployment users, auth, org registry/membership
+    ├── org/                      # org-scoped access and lifecycle (via identity)
+    ├── worker/                   # adapter worker registry
+    ├── providers/                # engine-side provider registry — §3
+    ├── adapters/                 # worker adapters — §4
+    ├── taskgraph/                # flows, nodes, checkpoints, branching
+    ├── spec/                     # requirements/design/tasks artifacts
+    ├── conductor/                # goal decomposition and acceptance checks
+    ├── knowledge/                # memory, skills, steering context, RAG
+    ├── policy/                   # approval gates, budgets, audit log
+    ├── scheduler/                # schedules and hooks
+    ├── archive/                  # .gnx export/import — §6
+    └── store/                    # hybrid storage layer — §1a
+```
+
+**Current component status:** engine source and its Go module live in
+`genesis-engine/`; the local HTML/CSS/JS and same-origin API proxy live in the
+independently buildable `genesis-ui/` module. `genesis-vault/` has a separate
+build-only CLI scaffold that deliberately refuses to serve or store secrets.
+The implemented engine packages are currently `identity`, `store`, and
+`taskgraph`; the additional package entries above remain target architecture,
+not claims of existing functionality. Root `Makefile` verifies the modules
+independently, while root Compose builds the UI and engine images separately.
 
 ### 1a. Storage: Hermes-mirrored hybrid, not Postgres
 
@@ -116,6 +135,29 @@ that line rather than copying the word "files" too literally:
   file/SQLite store with a supported client-server database. Tenant isolation
   depends on authorization and org-scoped store access, not file mode alone.
 
+### 1b. Monorepo ownership and API boundaries
+
+- **`genesis-ui/`** owns presentation clients only. Clients call versioned engine
+  APIs; `contracts/engine.openapi.json` currently documents only the
+  task-graph-definition subset, not the full account/org API. They never open
+  engine or vault databases and never receive provider secret values.
+- **`genesis-engine/`** owns identity, organization membership, workflow data,
+  policy, adapters, and audit. It authenticates UI requests and authorizes org
+  access before opening org state. It stores secret references, not secret
+  payloads, and calls the vault only through an authenticated, versioned API.
+- **`genesis-vault/`** owns secret lifecycle, ciphertext/key references, key
+  provider integration, scoped-use policy, rotation/revocation, and vault audit.
+  It does not execute workflows or expose secrets to the UI.
+- **`contracts/`** contains shared versioned API specs, not shared mutable code or
+  data. UI↔engine is specified first; engine↔vault remains unimplemented until
+  service authentication and scoped secret-use semantics are reviewed.
+
+The monorepo shares Git history, not trust. Each component must have its own
+build/test boundary, and service-to-service calls still require authentication,
+least privilege, and tenant scoping. Do not pass secrets through browser JSON,
+workflow messages, logs, archives, or the shared contract. No remote provider or
+vault configuration is being added in this migration pass.
+
 ## 2. Core Data Model (overview — schema contracts in `03` and `04`)
 
 Deployment-wide identity and org-registry records live in `identity.db` and
@@ -127,7 +169,7 @@ identity service has authorized the caller's membership.
 |---|---|---|
 | `users`, `password_credentials`, `external_identities`, `sessions`, `org_registry`, `org_memberships`, `invitations` | deployment `identity.db` | Account authentication, organization registry and membership/RBAC; exact lifecycle in `04`. |
 | `workers` | SQLite | Any registered v1 agent: `kind='adapter'`, `adapter_type` (`cli`/`acp`/`human`), config, org-scoped permissions. Native workers and any MCP-specific worker type are deferred/not in v1. |
-| `provider_credentials` | per-org encrypted envelope files (`0600`), never archived | v1 model-provider credentials are owned by an org and granted to selected workers/roles; account-private credentials are deferred. AES-256-GCM plus external KMS/key provider — see `03` §3.6. Never exported in archives (`01` §7). |
+| `provider_secret_refs` (planned) | per-org SQLite contains only opaque vault IDs and non-secret scope metadata; secret payloads remain in separate `genesis-vault` storage | Provider secrets are org-scoped and granted to selected workers/roles; account-private credentials are deferred. Vault envelope encryption/key-provider requirements are in `03` §3.6. Secret values and ciphertext are never exported in archives (`01` §7). |
 | `sessions` / messages | per-org SQLite (+ JSONL transcript dumps, Hermes-style) | Agent conversation threads linked to workers/tasks. Browser login sessions are separate records in deployment `identity.db` (`04`). |
 | `model_aliases` | `config.yaml` | User-defined short names → provider + model + optional custom `base_url`. |
 | `task_graphs` / `task_nodes` | SQLite | The Flow/Workflow structure: dependencies, node type (spec / conductor / tool-call / human-approval), checkpoint state. |
@@ -268,13 +310,11 @@ when v2 scope starts, not before.
 ## 6. Archive Service (`.gnx`)
 
 Implements the format sketched in `01` §7 as its own package: export
-walks one org's directory tree (§1a) — the files half directly (copy
-memory/skills/specs/steering into the container as-is) and the SQLite
-half via a query dump (minus `provider_credentials`' actual secret
-values, which live in files and are excluded outright); import
-reverses it, re-linking credential references against the importing
-instance's own `provider_credentials` files and flagging anything
-unresolved for the user to supply.
+walks one org's files tree (§1a) and query-dumps its SQLite data. The dump may
+contain opaque vault reference IDs and non-secret scope metadata only. Secret
+values, ciphertext, wrapping keys, and vault key material are never exported;
+import flags references that cannot be resolved for explicit re-linking. No
+automatic secret transfer between vaults is permitted.
 
 ## 7. API Surface (sketch)
 
@@ -292,21 +332,25 @@ unresolved for the user to supply.
 
 ## 8. Deployment Topologies
 
-- **Self-host:** one `genesisd` binary, zero required external services.
-  A deployment can contain multiple org directories and multiple local user
-  accounts; bootstrap creates the initial owner/account/org, after which the
-  user can invite others or create additional orgs. OIDC and email delivery
-  are optional in an offline/local installation; operator CLI recovery is
-  documented in `04`. No hosted billing controls are surfaced.
-- **Hosted v1:** same binary and per-org layout, plus one deployment-wide
-  `identity.db`, on one host with local POSIX storage. V1 is vertically
-  scaled and single-node; active-active and shared network filesystems are
-  unsupported. Scheduled instance recovery snapshots use the same scheduler,
-  retention job, and off-host object-storage target as `.gnx` exports, but
-  include protected identity state and preserve IDs; `.gnx` remains a portable
-  additive import format and is not disaster recovery. Identity backup must
-  be encrypted and access-controlled before off-host storage. HA and
-  horizontal scale require a separate design/release gate.
+- **Self-host:** one `genesisd` engine binary plus the independently built
+  `genesis-ui` service when using the browser client; a headless engine needs no
+  UI process. No external service is required. The Vault component is not
+  deployed because secret use is not implemented. A deployment can contain
+  multiple org directories and multiple local user accounts; bootstrap creates
+  the initial owner/account/org, after which the user can invite others or
+  create additional orgs. OIDC and email delivery are optional in an
+  offline/local installation; operator CLI recovery is documented in `04`.
+  No hosted billing controls are surfaced.
+- **Hosted v1:** same engine binary and per-org layout, with the UI deployed
+  separately and one deployment-wide `identity.db`, on one host with local
+  POSIX storage. V1 is vertically scaled and single-node; active-active and
+  shared network filesystems are unsupported. Scheduled instance recovery
+  snapshots use the same scheduler, retention job, and off-host object-storage
+  target as `.gnx` exports, but include protected identity state and preserve
+  IDs; `.gnx` remains a portable additive import format and is not disaster
+  recovery. Identity backup must be encrypted and access-controlled before
+  off-host storage. HA and horizontal scale require a separate design/release
+  gate.
 
 ## 9. Open Questions From This Pass
 

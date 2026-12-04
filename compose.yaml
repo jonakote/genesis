@@ -1,0 +1,46 @@
+services:
+  engine:
+    image: genesis-engine:local
+    build:
+      context: ./genesis-engine
+      dockerfile: Dockerfile
+    command: ["serve", "--home", "/data", "--addr", "127.0.0.1:8081", "--allow-insecure-loopback-http", "--demo-mode"]
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    volumes:
+      - genesis-demo-data:/data
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+
+  ui:
+    image: genesis-ui:local
+    build:
+      context: ./genesis-ui
+      dockerfile: Dockerfile
+    command: ["--listen", "127.0.0.1:8080", "--engine-url", "http://127.0.0.1:8081"]
+    network_mode: host
+    restart: unless-stopped
+    init: true
+    stop_grace_period: 10s
+    depends_on:
+      - engine
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,nodev,size=16m
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 64
+
+volumes:
+  genesis-demo-data:
+    name: genesis-demo-data

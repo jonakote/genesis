@@ -1,11 +1,15 @@
 # Genesis — Web UI/UX v0.1 (Draft)
 
 > Status: M0 storage is implemented. M1 identity and access-control decisions
-> are resolved in `01` §10/`04`; this document now assumes deployment-wide
+> are resolved in `01` §10/`04`; this document assumes deployment-wide
 > accounts, cross-org membership, org creation, invitations, and explicit
-> OIDC account linking. The M1 API/security contract precedes this UI's M4
-> full shell; remaining component choices are milestone-scoped spikes, not
-> product blockers.
+> OIDC account linking. The current web client is vanilla HTML/CSS/JavaScript
+> in the independent `genesis-ui` module. Its Go server embeds those assets and
+> proxies allowlisted engine API/OIDC callback paths; it has no database access.
+> This is still a prototype, not the planned full React M4 shell. It saves
+> org-scoped task-graph definitions and ordered steps; worker execution remains
+> disabled pending M2 adapter/auth validation. Remaining component choices are
+> milestone-scoped spikes, not product blockers.
 
 ## 1. Routing: membership-gated org navigation
 

@@ -3,9 +3,10 @@
 > Status: M0 per-org storage foundation is implemented and verified. M1 now has
 > an implementation-ready account/org/security scope in `04`: one account per
 > user per deployment, password + explicitly linked OIDC, multiple org
-> memberships, user-created orgs, and owner/admin/member access. M1
-> implementation is next. Credential persistence and hosted production remain
-> gated; completing M0/M1 does not imply deployment readiness.
+> memberships, user-created orgs, and owner/admin/member access. M1 implementation
+> is in progress; the local identity/auth baseline includes password accounts and
+> sessions plus allowlisted OIDC login/linking. Credential persistence and hosted
+> production remain gated; completing M0/M1 does not imply deployment readiness.
 
 ## 1. The Three Phases, Restated
 
@@ -64,12 +65,14 @@ writes use version drift detection, conflict backups, private sidecar locks,
 validation, and path/symlink protections. The built binary was smoke-tested
 for fresh org creation and idempotent reopen on Linux.
 
-Credential files intentionally have no persistence implementation: the
-`credentials/` directory is only a placeholder until the envelope encryption,
-key-provider selection, rotation, backup/restore, and key-loss/recovery gates
-in `03` §3.6 pass. The multi-process and crash/durability validation on the
-chosen hosted POSIX platform remains an M11 release-hardening gate, not a
-claim established by this local M0 verification.
+Credential persistence has no implementation. Do not add an engine-side
+`credentials/` path: secret values and ciphertext belong to the planned
+`genesis-vault` component, while engine state may hold opaque references only.
+The authenticated engine-to-vault contract, scoped-use flow, key-provider
+selection, rotation, backup/restore, and key-loss/recovery gates in `03` §3.6
+must be designed and verified before any secret use is enabled. Multi-process
+and crash/durability validation on the chosen hosted POSIX platform remains an
+M11 release-hardening gate, not a claim established by this local M0 verification.
 
 ### M1 — Deployment identity, authentication, orgs, and authorization
 M1 builds the account boundary required by `04` before any org API is exposed.
@@ -120,7 +123,7 @@ configured production OIDC/email settings.
 ### M2 — `WorkerAdapter` + one real CLI adapter end-to-end
 Build the interface (`03` §4) and **one** concrete adapter — CLI,
 Claude Code via subprocess (resolved §6.1). Local verification on this
-machine: `claude --version` reports `2.1.333`; `claude --help` exposes
+machine: `claude --version` reports `2.1.335`; `claude --help` exposes
 `-p`, stream-JSON input/output, partial-message streaming, `--resume`,
 `--max-budget-usd`, explicit tool allowlists, and permission modes. The
 [official CLI reference](https://code.claude.com/docs/en/cli-reference)
@@ -154,6 +157,17 @@ planning because it could incur user billing; only local version/help
 and public docs were inspected. The adapter must declare its tested CLI
 version range and fail clearly for unsupported versions.
 
+**Current compatibility gate (2026-12-03):** Claude Code 2.1.335 is installed.
+One text-only print-mode probe ran from a disposable scratch directory with
+`--restricted`, `--tools ""`, `--permission-prompts none`,
+`--no-session-persistence`, and a low estimated budget cap. The CLI exited
+before a model response because the organization has disabled Claude
+subscription access and requires an Anthropic API key or administrator
+approval. No API key was supplied or read, and no agent tools ran. Stream
+parsing, resume, permission behavior, and process cancellation therefore
+remain unverified. Keep adapter launches disabled until the operator enables
+an approved auth path and the remaining compatibility checks pass.
+
 Prove the whole pipe:
 `Start`→`Send`→`Stream` events→`Stop`, persisted to `sessions`/
 `messages` (`03` §2.1). If the spike contradicts these documented
@@ -165,6 +179,22 @@ is the first adapter proof; add a second CLI later to validate portability.
 a linear sequence of `tool_call` nodes, no branching, no Conductor, no
 spec mode yet. Enough to run "do step 1, then step 2" through the one
 adapter from M2.
+
+**Current implementation status:** Organization-scoped graph CRUD and a web
+editor for ordered `tool_call` instruction nodes are implemented. Appending a
+node makes it depend on the preceding node, which keeps definitions linear. A
+bounded authenticated run endpoint persists each run before execution, captures
+bounded partial/final outputs and sanitized status, and exposes an authorized
+history endpoint (latest 100 org-wide records retained; latest 20 are returned
+per graph request). A real, operator-opt-in command adapter runs one trusted
+local executable per step with JSON stdin/stdout and a minimal environment, but
+it is **not a sandbox**: it shares the engine process's OS-user filesystem and
+network permissions, so it must not serve untrusted or multi-tenant workloads.
+Outputs are unredacted, persisted per org, and visible to org members; workers
+must not emit secrets. The adapter is unconfigured by default. Normal `genesisd` returns 503 without
+an executor, and demo mode unconditionally rejects runs (403). Retries, live
+progress, richer audit events, pagination, and production-grade worker
+isolation remain future work.
 
 ### M4 — Minimal web UI
 Login, worker list, start a session with the CLI adapter, watch a

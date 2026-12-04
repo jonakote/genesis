@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#18332d">
+  <title>Genesis — workspace</title>
+  <link rel="stylesheet" href="/app.css">
+  <script defer src="/taskgraph-history.js"></script>
+  <script defer src="/app.js"></script>
+</head>
+<body>
+  <section id="auth-panel" class="auth-page" hidden>
+    <div class="auth-brand"><span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28"><path d="M14 8.5v3.8m0 0-5 3.2m5-3.2 5 3.2M9 15.5 8 20m6-7.7V21m5-5.5 1 4"/><circle class="brand-seed" cx="14" cy="6" r="2.8"/><circle cx="9" cy="15.5" r="2.2"/><circle cx="19" cy="15.5" r="2.2"/></svg></span><span>Genesis</span></div>
+    <div class="auth-card">
+      <p class="auth-kicker">Workspace access</p>
+      <h1>Sign in to Genesis</h1>
+      <p class="auth-intro">Manage your account and organizations.</p>
+      <p id="auth-status" class="status-message" role="status" aria-live="polite"></p>
+      <div id="auth-forms" class="auth-forms">
+        <form id="login-form" class="form-block">
+          <label>Email<input name="email" type="email" autocomplete="username" required></label>
+          <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+          <button class="button button-primary" type="submit">Sign in</button>
+        </form>
+        <details class="account-help">
+          <summary>Account help</summary>
+          <form id="register-form" class="form-block">
+            <h2>Create an account</h2>
+            <label>Email<input name="email" type="email" autocomplete="email" required></label>
+            <label>Password<input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+            <button class="button button-secondary" type="submit">Register</button>
+          </form>
+          <form id="verify-form" class="form-block"><h2>Verify email</h2><label>Verification token<input name="token" required></label><button class="button button-secondary" type="submit">Verify email</button></form>
+          <form id="reset-form" class="form-block"><h2>Reset password</h2><label>Email<input name="email" type="email" required></label><button class="button button-secondary" type="submit">Send reset request</button></form>
+          <form id="reset-complete-form" class="form-block"><h2>Choose a new password</h2><label>Reset token<input name="token" required></label><label>New password<input name="password" type="password" minlength="12" required></label><button class="button button-secondary" type="submit">Update password</button></form>
+        </details>
+        <section id="oidc-login-options" class="provider-options" hidden><h2>Continue with a provider</h2><div id="oidc-login-buttons"></div></section>
+      </div>
+    </div>
+    <p class="auth-footnote">Use a trusted HTTPS deployment for account data.</p>
+  </section>
+
+  <div id="app-shell" class="app-shell" hidden>
+    <aside class="sidebar" aria-label="Primary navigation">
+      <a id="skip-link" class="skip-link" href="#page-heading">Skip to main content</a>
+      <button class="brand" type="button" data-view="overview" aria-label="Genesis home">
+        <span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 28 28"><path d="M14 8.5v3.8m0 0-5 3.2m5-3.2 5 3.2M9 15.5 8 20m6-7.7V21m5-5.5 1 4"/><circle class="brand-seed" cx="14" cy="6" r="2.8"/><circle cx="9" cy="15.5" r="2.2"/><circle cx="19" cy="15.5" r="2.2"/></svg></span>
+        <span>Genesis</span>
+      </button>
+      <div id="demo-badge" class="demo-badge" hidden><span class="pulse-dot" aria-hidden="true"></span><span>Demo workspace</span></div>
+      <nav id="primary-nav" class="primary-nav" aria-label="Workspace">
+        <p class="nav-heading">Workspace</p>
+        <button class="nav-item is-active" type="button" data-view="overview"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM15 4h5v5h-5zM15 13h5v7h-5zM4 15h7v5H4z"/></svg></span><span>Overview</span></button>
+        <button class="nav-item" type="button" data-view="organizations"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 20V7l8-4 8 4v13M8 20v-5h8v5M8 9h.01M12 9h.01M16 9h.01"/></svg></span><span>Organizations</span><span id="org-count" class="nav-count">0</span></button>
+        <p class="nav-heading nav-heading-spaced">Orchestration <span class="planned-label">Preview</span></p>
+        <button class="nav-item preview-nav" type="button" data-view="agents"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v6m0 6v6M3 12h6m6 0h6M5.6 5.6l4.2 4.2m4.4 4.4 4.2 4.2m0-12.8-4.2 4.2m-4.4 4.4-4.2 4.2"/></svg></span><span>Agents</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="graphs"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="5" cy="6" r="2"/><circle cx="19" cy="18" r="2"/><circle cx="19" cy="6" r="2"/><circle cx="5" cy="18" r="2"/><path d="M7 6h10M5 8v8m2 2h10m2-10v8"/></svg></span><span>Task graphs</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="sessions"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H8l-4 4zM8 9h8m-8 4h5"/></svg></span><span>Sessions</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="approvals"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 3 20 6v6c0 5-3.4 8-8 10-4.6-2-8-5-8-10V6zM8.5 12.5l2.2 2.2 4.8-5"/></svg></span><span>Approvals</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <p class="nav-heading nav-heading-spaced">Governance <span class="planned-label">Preview</span></p>
+        <button class="nav-item preview-nav" type="button" data-view="knowledge"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 5.5c3-1.7 6-1.7 8 0v14c-2-1.7-5-1.7-8 0zM20 5.5c-3-1.7-6-1.7-8 0v14c2-1.7 5-1.7 8 0z"/></svg></span><span>Knowledge</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="audit"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h5"/></svg></span><span>Audit log</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="budgets"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="13" rx="2"/><path d="M4 10h16m-5 5h2M8 6V4h8v2"/></svg></span><span>Budgets</span><span class="preview-dot" aria-label="Preview"></span></button>
+        <button class="nav-item preview-nav" type="button" data-view="archive"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h16v4H4zM6 8v12h12V8m-8 4h4"/></svg></span><span>Archive</span><span class="preview-dot" aria-label="Preview"></span></button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button id="settings-nav" class="nav-item" type="button" data-view="settings"><span class="nav-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="m19.4 15 .1.1a2 2 0 1 1-2.8 2.8l-.1-.1a2 2 0 0 0-3.4 1.4v.3a2 2 0 1 1-4 0v-.2A2 2 0 0 0 5.8 17l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a2 2 0 0 0-1.4-3.4h-.3a2 2 0 1 1 0-4h.2A2 2 0 0 0 3 4.2l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a2 2 0 0 0 3.4-1.4v-.3a2 2 0 1 1 4 0v.2a2 2 0 0 0 3.4 1.4l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a2 2 0 0 0 1.4 3.4h.3a2 2 0 1 1 0 4h-.2a2 2 0 0 0-1.4 3.4Z"/></svg></span><span>Settings</span></button>
+        <div class="sidebar-account"><span id="avatar" class="avatar">G</span><span class="account-copy"><strong id="account-name">Preview account</strong><small id="account-email"></small></span><button id="logout-button" class="logout-button" type="button" hidden>Sign out</button></div>
+      </div>
+    </aside>
+
+    <section class="main-column">
+      <header class="topbar">
+        <div class="breadcrumb"><span>Workspace</span><span class="crumb-separator">/</span><strong id="page-title">Overview</strong></div>
+        <div class="topbar-actions">
+          <label class="org-picker-label" for="organization-select">Organization</label>
+          <select id="organization-select" aria-label="Current organization"><option value="">No organization</option></select>
+        </div>
+      </header>
+      <main id="workspace-main" class="workspace-main">
+        <div id="app-status" class="app-status" role="status" aria-live="polite" hidden></div>
+        <div id="view-content" tabindex="-1"></div>
+      </main>
+      <footer class="app-footer"><span id="footer-mode">Demo workspace · sample data only</span><span>Genesis workspace</span></footer>
+    </section>
+  </div>
+</body>
+</html>

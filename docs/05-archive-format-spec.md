@@ -77,18 +77,13 @@ the format to have changed in lockstep with every app release.
 
 ## 3. Secrets Policy (non-negotiable, per `01` §7)
 
-`org/workers.json` never contains a resolved secret. Each worker's
-`config_json` is rewritten on export: any field that pointed at a
-`credentials/*.yaml` file (`03` §3.6) is replaced with a
-`credential_ref` string (the provider+alias, not the file, not the
-value). Import does **not** try to recreate the credential — it
-re-links `credential_ref` against whatever the *importing* org already
-has under its own `credentials/`, and if nothing matches, the imported
-worker lands in a `needs_credential` state surfaced to the user rather
-than silently broken or (worse) blocked entirely. The exporter has no
-code path that can emit a secret — this is enforced by construction
-(the exporter only ever reads `config_json`, never opens
-`credentials/`), not by a redaction pass that could be forgotten.
+`org/workers.json` never contains a resolved secret. A worker's `config_json`
+may contain a symbolic `credential_ref` alias, but never a vault record ID,
+resolved secret, ciphertext, or key material. Export keeps only that non-secret
+alias. Import does **not** transfer or recreate credentials; it flags references
+that cannot be resolved in the destination vault for explicit re-linking. The
+exporter must not call the vault API or read vault storage; this is enforced by
+component boundary, not by a redaction pass that could be forgotten.
 
 ## 4. Partial Export/Import
 

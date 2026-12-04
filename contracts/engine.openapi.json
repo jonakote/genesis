@@ -1,0 +1,181 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Genesis Engine API — Task Graph Definitions",
+    "version": "0.1.0",
+    "description": "Draft UI-to-engine contract for organization-scoped task-graph definitions. This is a scoped subset, not the full engine API. Workflow execution is deliberately excluded."
+  },
+  "servers": [{ "url": "/api/v1" }],
+  "tags": [{ "name": "Task Graphs" }],
+  "security": [{ "sessionCookie": [] }],
+  "paths": {
+    "/orgs/{orgID}/task-graphs": {
+      "parameters": [{ "$ref": "#/components/parameters/OrgID" }],
+      "get": {
+        "tags": ["Task Graphs"],
+        "summary": "List task-graph definitions in an authorized organization",
+        "responses": {
+          "200": {
+            "description": "Organization-scoped task graphs",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GraphList" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "post": {
+        "tags": ["Task Graphs"],
+        "summary": "Create a linear task-graph definition",
+        "description": "Requires an authenticated session, valid CSRF token, and active organization membership. No task is executed by this operation.",
+        "parameters": [{ "$ref": "#/components/parameters/CSRFToken" }, { "$ref": "#/components/parameters/Origin" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateGraphRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Created graph definition",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Graph" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/orgs/{orgID}/task-graphs/{graphID}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/OrgID" },
+        { "$ref": "#/components/parameters/GraphID" }
+      ],
+      "get": {
+        "tags": ["Task Graphs"],
+        "summary": "Get a task-graph definition and ordered steps",
+        "responses": {
+          "200": {
+            "description": "Task graph and its ordered steps",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Graph" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/orgs/{orgID}/task-graphs/{graphID}/nodes": {
+      "parameters": [
+        { "$ref": "#/components/parameters/OrgID" },
+        { "$ref": "#/components/parameters/GraphID" }
+      ],
+      "post": {
+        "tags": ["Task Graphs"],
+        "summary": "Append a linear tool-call instruction step",
+        "description": "The new step depends on the previous step. Only tool_call definition nodes are accepted; this operation does not execute the step.",
+        "parameters": [{ "$ref": "#/components/parameters/CSRFToken" }, { "$ref": "#/components/parameters/Origin" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "#/components/schemas/CreateStepRequest" } } }
+        },
+        "responses": {
+          "201": {
+            "description": "Created pending step",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskNode" } } }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sessionCookie": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "genesis_session",
+        "description": "HttpOnly browser session cookie; authorization is checked against active organization membership on every request."
+      }
+    },
+    "parameters": {
+      "OrgID": { "name": "orgID", "in": "path", "required": true, "schema": { "type": "string" } },
+      "GraphID": { "name": "graphID", "in": "path", "required": true, "schema": { "type": "string" } },
+      "CSRFToken": { "name": "X-CSRF-Token", "in": "header", "required": true, "description": "Required for cookie-authenticated mutations.", "schema": { "type": "string" } },
+      "Origin": { "name": "Origin", "in": "header", "required": false, "description": "When supplied, must match the request host and use an allowed scheme.", "schema": { "type": "string", "format": "uri" } }
+    },
+    "schemas": {
+      "CreateGraphRequest": {
+        "type": "object",
+        "required": ["name"],
+        "additionalProperties": false,
+        "properties": { "name": { "type": "string", "minLength": 1, "description": "Trimmed, non-empty name; server enforces its size limit." } }
+      },
+      "CreateStepRequest": {
+        "type": "object",
+        "required": ["title", "prompt"],
+        "additionalProperties": false,
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "description": "Trimmed, non-empty title; server enforces its size limit." },
+          "prompt": { "type": "string", "minLength": 1, "description": "Trimmed instructions, bounded by the server to 20,480 UTF-8 bytes." }
+        }
+      },
+      "GraphList": {
+        "type": "object",
+        "required": ["graphs"],
+        "properties": { "graphs": { "type": "array", "items": { "$ref": "#/components/schemas/GraphSummary" } } }
+      },
+      "GraphSummary": {
+        "type": "object",
+        "required": ["id", "name", "status", "created_at", "updated_at", "node_count"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "status": { "type": "string" },
+          "node_count": { "type": "integer", "minimum": 0 },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" }
+        }
+      },
+      "Graph": {
+        "type": "object",
+        "required": ["id", "name", "status", "created_at", "updated_at", "nodes"],
+        "properties": {
+          "id": { "type": "string" },
+          "name": { "type": "string" },
+          "status": { "type": "string" },
+          "node_count": { "type": "integer", "minimum": 0 },
+          "created_at": { "type": "string", "format": "date-time" },
+          "updated_at": { "type": "string", "format": "date-time" },
+          "nodes": { "type": "array", "items": { "$ref": "#/components/schemas/TaskNode" } }
+        }
+      },
+      "TaskNode": {
+        "type": "object",
+        "required": ["id", "title", "prompt", "type", "status", "position", "depends_on"],
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "prompt": { "type": "string" },
+          "type": { "type": "string", "const": "tool_call" },
+          "status": { "type": "string" },
+          "position": { "type": "integer", "minimum": 0 },
+          "depends_on": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": { "description": "Invalid request or definition.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+      "Unauthorized": { "description": "Authentication required.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+      "Forbidden": { "description": "CSRF, Origin, or organization-membership check failed.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+      "NotFound": { "description": "Organization-scoped task graph was not found.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+      "Conflict": { "description": "Graph is not editable or has reached a limit.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+      "InternalError": { "description": "The operation could not be completed.", "content": { "text/plain": { "schema": { "type": "string" } } } }
+    }
+  }
+}
