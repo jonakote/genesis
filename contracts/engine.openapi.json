@@ -1,9 +1,9 @@
 {
   "openapi": "3.1.0",
   "info": {
-    "title": "Genesis Engine API — Task Graph Definitions",
-    "version": "0.1.0",
-    "description": "Draft UI-to-engine contract for organization-scoped task-graph definitions. This is a scoped subset, not the full engine API. Workflow execution is deliberately excluded."
+    "title": "Genesis Engine API — Task Graphs",
+    "version": "0.2.0",
+    "description": "Draft UI-to-engine contract for organization-scoped task-graph definitions and run history. This is a scoped subset, not the full engine API. The run endpoint exists only when an operator explicitly configures a local worker adapter (not a security sandbox); demo mode always rejects it."
   },
   "servers": [{ "url": "/api/v1" }],
   "tags": [{ "name": "Task Graphs" }],
@@ -92,6 +92,47 @@
           "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
+    },
+    "/orgs/{orgID}/task-graphs/{graphID}/runs": {
+      "parameters": [
+        { "$ref": "#/components/parameters/OrgID" },
+        { "$ref": "#/components/parameters/GraphID" }
+      ],
+      "post": {
+        "tags": ["Task Graphs"],
+        "summary": "Run a linear task graph, if an operator-configured executor is available",
+        "description": "Requires an authenticated session, valid CSRF token, active organization membership, and an active graph. Always returns 403 in demo mode. Returns 503 when the engine has no explicitly configured worker adapter. The optional local adapter is a trusted subprocess, not a security sandbox, and runs with the engine OS user's filesystem/network privileges; do not expose it to untrusted or multi-tenant workloads. A bounded run record and step outputs (unredacted) are persisted regardless of outcome.",
+        "parameters": [{ "$ref": "#/components/parameters/CSRFToken" }, { "$ref": "#/components/parameters/Origin" }],
+        "responses": {
+          "200": {
+            "description": "Run completed",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskGraphRun" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "502": { "description": "The worker adapter returned an error.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "503": { "description": "No worker adapter is configured.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "504": { "description": "Execution exceeded the bounded run timeout.", "content": { "text/plain": { "schema": { "type": "string" } } } },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      },
+      "get": {
+        "tags": ["Task Graphs"],
+        "summary": "List recent run attempts for a task graph, newest first",
+        "description": "Returns up to 20 of the latest 100 run records retained per organization. Reclaims any run left 'running' by a prior engine process instance before listing. Step outputs are unredacted; share only with trusted organization members.",
+        "responses": {
+          "200": {
+            "description": "Recent run history",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TaskGraphRunHistory" } } }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
     }
   },
   "components": {
@@ -166,6 +207,46 @@
           "status": { "type": "string" },
           "position": { "type": "integer", "minimum": 0 },
           "depends_on": { "type": "array", "items": { "type": "string" } }
+        }
+      },
+      "TaskGraphRunStep": {
+        "type": "object",
+        "required": ["step_id", "title", "output"],
+        "properties": {
+          "step_id": { "type": "string" },
+          "title": { "type": "string" },
+          "output": { "type": "string", "description": "Bounded, unredacted adapter output for this step." }
+        }
+      },
+      "TaskGraphRun": {
+        "type": "object",
+        "required": ["graph_id", "run_id", "status", "persisted", "steps"],
+        "properties": {
+          "graph_id": { "type": "string" },
+          "run_id": { "type": "string" },
+          "status": { "type": "string", "const": "completed" },
+          "persisted": { "type": "boolean" },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/TaskGraphRunStep" } }
+        }
+      },
+      "TaskGraphRunHistoryEntry": {
+        "type": "object",
+        "required": ["id", "status", "steps", "started_at"],
+        "properties": {
+          "id": { "type": "string" },
+          "status": { "type": "string", "enum": ["running", "completed", "failed"] },
+          "error": { "type": "string", "description": "Sanitized failure message; omitted on success. Reads 'interrupted: the engine restarted before this run finished' when reclaimed from a crashed process." },
+          "steps": { "type": "array", "items": { "$ref": "#/components/schemas/TaskGraphRunStep" } },
+          "started_at": { "type": "string", "format": "date-time" },
+          "completed_at": { "type": "string", "format": "date-time", "description": "Omitted while status is still running." }
+        }
+      },
+      "TaskGraphRunHistory": {
+        "type": "object",
+        "required": ["runs", "limit"],
+        "properties": {
+          "runs": { "type": "array", "items": { "$ref": "#/components/schemas/TaskGraphRunHistoryEntry" } },
+          "limit": { "type": "integer", "description": "Maximum entries returned per request; at most the latest 100 per organization are retained." }
         }
       }
     },

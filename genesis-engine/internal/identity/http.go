@@ -43,14 +43,15 @@ type HandlerOptions struct {
 }
 
 type httpHandler struct {
-	store *Store
-	opts  HandlerOptions
-	rate  *requestLimiter
-	oidc  *OIDCService
+	store     *Store
+	opts      HandlerOptions
+	rate      *requestLimiter
+	oidc      *OIDCService
+	startedAt string
 }
 
 func NewHandler(store *Store, opts HandlerOptions) http.Handler {
-	h := &httpHandler{store: store, opts: opts, rate: newRequestLimiter()}
+	h := &httpHandler{store: store, opts: opts, rate: newRequestLimiter(), startedAt: taskGraphRunTimestamp()}
 	if opts.OIDC != nil {
 		service := *opts.OIDC
 		service.Store = store

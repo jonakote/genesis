@@ -192,8 +192,10 @@ it is **not a sandbox**: it shares the engine process's OS-user filesystem and
 network permissions, so it must not serve untrusted or multi-tenant workloads.
 Outputs are unredacted, persisted per org, and visible to org members; workers
 must not emit secrets. The adapter is unconfigured by default. Normal `genesisd` returns 503 without
-an executor, and demo mode unconditionally rejects runs (403). Retries, live
-progress, richer audit events, pagination, and production-grade worker
+an executor, and demo mode unconditionally rejects runs (403). A run left
+`running` by a crashed or killed engine process is reclaimed as `failed` the
+next time a later process serves that graph's run or history endpoint.
+Retries, live progress, richer audit events, and production-grade worker
 isolation remain future work.
 
 ### M4 — Minimal web UI

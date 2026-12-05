@@ -244,8 +244,12 @@ The history endpoint requires authentication and active org membership and
 returns up to 20 records per graph; final records are retained up to 100 per
 org database. Persisted outputs are unredacted and visible to any authorized org
 member through the history endpoint; worker commands must not emit credentials
-or other secrets. A process crash can leave a `running` record; stale-run recovery,
-retention controls, pagination, and detailed audit events remain future work.
+or other secrets. A process crash leaves a `running` record; the engine
+reclaims it as `failed` (with an "interrupted: the engine restarted..."
+message) the next time that graph's run or history endpoint is called in a
+later process, using the current process's own start time as the cutover so
+an active in-flight run in the same process is never swept. Pagination and
+retention controls exist; detailed per-step audit events remain future work.
 The run path does not update `task_nodes.status`/`checkpoint_json`, create
 `sessions`/`messages`, or append to `audit_log`.
 
@@ -254,8 +258,8 @@ runs. An operator can explicitly configure the local command adapter, but it
 is a trusted subprocess—not a security sandbox—and shares the engine OS user's
 filesystem and network privileges. Do not enable it for untrusted or
 multi-tenant workloads. Run history is not a complete durable workflow state;
-side-effect idempotency, crash recovery, isolation, and audit semantics remain
-required before production worker execution.
+side-effect idempotency, isolation, and audit semantics remain required before
+production worker execution.
 
 ### 2.2 Migration strategy
 

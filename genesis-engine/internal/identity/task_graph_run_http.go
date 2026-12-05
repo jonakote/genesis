@@ -25,6 +25,18 @@ type taskGraphRunResponse struct {
 	Steps     []taskgraph.Result `json:"steps"`
 }
 
+// sweepStaleTaskGraphRuns reclaims "running" rows left behind by a previous
+// engine process that exited mid-run (crash, kill, restart). A row is only
+// stale if it started before this process did: a run this process itself
+// started always has started_at >= h.startedAt, so a genuinely in-flight run
+// is never touched by a concurrent request opening the same org database.
+func (h *httpHandler) sweepStaleTaskGraphRuns(parent context.Context, db *sql.DB) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 2*time.Second)
+	defer cancel()
+	_, _ = db.ExecContext(ctx, `UPDATE task_graph_runs SET status='failed',error_message=?,completed_at=? WHERE status='running' AND started_at<?`,
+		"interrupted: the engine restarted before this run finished", taskGraphRunTimestamp(), h.startedAt)
+}
+
 func (h *httpHandler) taskGraphRun(w http.ResponseWriter, r *http.Request) {
 	user, sessionToken, ok := h.authenticated(w, r)
 	if !ok {
@@ -42,6 +54,7 @@ func (h *httpHandler) taskGraphRun(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer org.Close()
+	h.sweepStaleTaskGraphRuns(r.Context(), org.DB())
 
 	graph, err := loadTaskGraph(r.Context(), org.DB(), r.PathValue("graphID"))
 	if errors.Is(err, sql.ErrNoRows) {
@@ -190,6 +203,7 @@ func (h *httpHandler) taskGraphRunHistory(w http.ResponseWriter, r *http.Request
 		return
 	}
 	defer org.Close()
+	h.sweepStaleTaskGraphRuns(r.Context(), org.DB())
 
 	graphID := r.PathValue("graphID")
 	var exists int

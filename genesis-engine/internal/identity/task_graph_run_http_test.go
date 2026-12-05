@@ -243,6 +243,61 @@ func TestTaskGraphRunHistoryListsPastRunsNewestFirst(t *testing.T) {
 	}
 }
 
+func TestTaskGraphRunHistoryReclaimsStaleRunningRowsAsFailed(t *testing.T) {
+	fixture := newTaskRunFixture(t, false)
+	org, err := orgstore.OpenOrg(context.Background(), fixture.store.Home(), fixture.orgID)
+	if err != nil {
+		t.Fatalf("OpenOrg() error = %v", err)
+	}
+	staleStartedAt := "2000-01-01T00:00:00.000000000Z"
+	if _, err := org.DB().Exec(`INSERT INTO task_graph_runs(id,graph_id,status,triggered_by,results_json,started_at) VALUES ('run-stale',?,'running',?,'[]',?)`,
+		fixture.graphID, fixture.user.ID, staleStartedAt); err != nil {
+		t.Fatalf("insert stale running row: %v", err)
+	}
+	if err := org.Close(); err != nil {
+		t.Fatalf("Close() org store: %v", err)
+	}
+
+	handler := NewHandler(fixture.store, HandlerOptions{AllowInsecureLoopbackHTTP: true})
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/orgs/"+fixture.orgID+"/task-graphs/"+fixture.graphID+"/runs", nil)
+	req.Host = "127.0.0.1:8080"
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: fixture.session.Token})
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list runs status = %d, body=%s", rec.Code, rec.Body.String())
+	}
+	var result struct {
+		Runs []struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+			Error  string `json:"error"`
+		} `json:"runs"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+		t.Fatalf("decode run history: %v", err)
+	}
+	if len(result.Runs) != 1 || result.Runs[0].ID != "run-stale" || result.Runs[0].Status != "failed" || !strings.Contains(result.Runs[0].Error, "interrupted") {
+		t.Fatalf("stale run was not reclaimed: %#v", result.Runs)
+	}
+
+	// A run started by this same process is never swept, even though the
+	// sweep also runs on the request opening the org database below.
+	adapter := &runTestAdapter{}
+	activeHandler := NewHandler(fixture.store, HandlerOptions{TaskGraphExecutor: taskgraph.NewRunner(adapter), AllowInsecureLoopbackHTTP: true})
+	response := fixture.runRequest(activeHandler, true, "http://127.0.0.1:8080")
+	if response.Code != http.StatusOK {
+		t.Fatalf("own run status = %d, body=%s", response.Code, response.Body.String())
+	}
+	var created struct {
+		RunID  string `json:"run_id"`
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &created); err != nil || created.Status != "completed" {
+		t.Fatalf("own run response = %#v, err=%v", created, err)
+	}
+}
+
 func TestTaskGraphRunHistoryRequiresAuthenticationAndMembership(t *testing.T) {
 	fixture := newTaskRunFixture(t, false)
 	handler := NewHandler(fixture.store, HandlerOptions{AllowInsecureLoopbackHTTP: true})
