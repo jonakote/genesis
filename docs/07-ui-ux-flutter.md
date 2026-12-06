@@ -82,7 +82,7 @@ mobile-specific push service.
 - Push notifications (§2.1) are the one data-layer piece with no web
   equivalent — everything else in the data layer is identical to `06`
   §5's approach, just via Flutter's HTTP/state-management stack
-  instead of `fetch`/React Query.
+  instead of `fetch`/a Vue data-fetching layer (e.g. TanStack Query).
 - No client-side business logic beyond optimistic UI, same principle
   as web (`06` §5) — strictly truer here, since mobile explicitly
   isn't meant to carry engine logic at all (§1).

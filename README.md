@@ -6,7 +6,7 @@ management/governance model of **Paperclip**, the spec-driven planning
 discipline of **Kiro**, the durable runtime substrate of **Hermes**
 (studied, not depended on), and the cross-session coordination model of
 **Kiro Crew** (Conductor mode, Bots, Subagents, Workflows) into one
-engine, exposed through a web UI (React) first, then mobile and desktop
+engine, exposed through a web UI (Vue) first, then mobile and desktop
 (Flutter).
 
 **Status:** M0 per-org storage foundation is implemented and verified on the
@@ -39,7 +39,7 @@ production-readiness claim.
 5. [`docs/05-archive-format-spec.md`](docs/05-archive-format-spec.md)
    — portable `.gnx` scope, import/export rules, and explicit exclusion of
    identity credentials and instance recovery state.
-6. [`docs/06-ui-ux-web.md`](docs/06-ui-ux-web.md) — React information
+6. [`docs/06-ui-ux-web.md`](docs/06-ui-ux-web.md) — Vue information
    architecture, org switching, auth screens, roadmap screens, SSE contract.
 7. [`docs/07-ui-ux-flutter.md`](docs/07-ui-ux-flutter.md) — Flutter mobile
    and desktop phases and local-engine constraints.

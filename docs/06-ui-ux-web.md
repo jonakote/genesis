@@ -6,7 +6,7 @@
 > OIDC account linking. The current web client is vanilla HTML/CSS/JavaScript
 > in the independent `genesis-ui` module. Its Go server embeds those assets and
 > proxies allowlisted engine API/OIDC callback paths; it has no database access.
-> This is still a prototype, not the planned full React M4 shell. It saves
+> This is still a prototype, not the planned full Vue M4 shell. It saves
 > org-scoped task-graph definitions and ordered steps; worker execution remains
 > disabled pending M2 adapter/auth validation. Remaining component choices are
 > milestone-scoped spikes, not product blockers.
@@ -59,7 +59,7 @@ section needing proactive attention; everything else is pull-based browsing.
 M1 supplies the authentication lifecycle and a minimal usable login,
 registration, invitation, and org-switch/create flow: password or approved
 OIDC login, explicit account linking, verified email, membership list, and
-org creation. The M4 React shell adds the dashboard: active workers, task
+org creation. The M4 Vue shell adds the dashboard: active workers, task
 graphs, pending approvals, and recent audit activity. Do not defer the
 minimum account/org UI until M4; M1 cannot be operated securely without it.
 
@@ -183,7 +183,7 @@ or event payloads.
 ## 5. State / Data Layer (brief — not a full frontend architecture doc)
 
 - REST for everything except live event streams: plain `fetch` +
-  a thin cache layer (React Query or equivalent) — no need for a
+  a thin cache layer (TanStack Query for Vue, or Pinia, or equivalent) — no need for a
   heavier global state library given most screens are "list this
   table, mutate this row."
 - `EventSource` (native SSE) for per-session, per-graph, and per-org
@@ -196,7 +196,7 @@ or event payloads.
 
 ## 6. Deferred implementation checks (not user decisions)
 
-1. **DAG rendering library (M7 spike):** compare a maintained React Flow
+1. **DAG rendering library (M7 spike):** compare a maintained Vue Flow
    option against a small custom SVG renderer for accessibility, performance,
    and interaction. This does not block M1–M6's identity or linear graph work.
 2. **Markdown editor (M4/M7 spike):** choose a component with a safe drift
