@@ -13,6 +13,6 @@ go vet ./...
 docker build -t genesis-ui:local .
 ```
 
-The demo UI listens on `127.0.0.1:8080`; its engine API is separately bound to `127.0.0.1:8081`. The product specification's Vue web client and Flutter clients remain future work.
+The demo UI listens on `127.0.0.1:8080`; its engine API is separately bound to `127.0.0.1:8081`. The product specification's Vue + TypeScript web client and Flutter clients remain future work.
 
 The workflow-run control remains disabled in the demo. UI changes should be verified against the OpenAPI contract and must not imply that the engine can execute agent work in demo mode.

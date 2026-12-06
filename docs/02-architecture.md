@@ -322,7 +322,7 @@ automatic secret transfer between vaults is permitted.
   graphs, specs, knowledge, archives.
 - **Realtime channel (WS/SSE)** for everything streaming: live session
   tokens, task-graph state changes, conductor progress, approval
-  requests arriving. All three clients (Vue, Flutter mobile, Flutter
+  requests arriving. All three clients (Vue + TypeScript, Flutter mobile, Flutter
   desktop) consume the same realtime channel — this is what makes "see
   a task progress live from your phone" possible without per-client
   polling hacks.

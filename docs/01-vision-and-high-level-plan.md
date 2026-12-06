@@ -168,7 +168,7 @@ M0–M11 exit criterion are deferred, not implied by the v1 label.
   the protected instance-recovery snapshot (`02` §9 item 1), not additive import.
 
 ### 4.6 Multi-surface delivery
-- **Web UI (v1 target, Vue):** full control plane — org chart, task boards (kanban + flow graph view), spec editor, live session chat per worker, artifact viewer with inline comments (Paperclip), approval queue.
+- **Web UI (v1 target, Vue + TypeScript):** full control plane — org chart, task boards (kanban + flow graph view), spec editor, live session chat per worker, artifact viewer with inline comments (Paperclip), approval queue.
 - **Mobile (v2, Flutter):** monitor + approve + chat; not necessarily full graph editing on small screens, mirrors Paperclip's "mobile ready, monitor and manage" framing.
 - **Desktop (v3, Flutter):** full control plane + local-first mode (can run the engine itself locally, not just as a thin client). Mobile and desktop share one Flutter codebase with adaptive layouts — same business logic, different shells — rather than two separate native builds.
 - All three are clients of the same engine API; no surface gets features the API doesn't expose.
@@ -182,7 +182,7 @@ M0–M11 exit criterion are deferred, not implied by the v1 label.
 
 - **v1:** adapter-backed workers; linear graphs in M3; approvals in M6;
   branching/parallel graphs, Conductor, spec mode, and workflow-level
-  fan-out/judge stages in M7; hooks/schedules/budgets in M8; Vue web.
+  fan-out/judge stages in M7; hooks/schedules/budgets in M8; Vue + TypeScript web.
   Persistent worker definitions are M2 records; autonomous recurring work
   belongs to M8. "Subagent" fan-out in v1 is represented by M7 child work
   items/sessions, not a separate runtime primitive.
@@ -200,7 +200,7 @@ explicitly deferred.
 ```
 ┌──────────────────────────────────────────────────────────┐
 │                     Clients (thin)                        │
-│   Web UI (Vue)     |  Mobile App (Flutter)  |  Desktop     │
+│   Web UI (Vue+TS)  |  Mobile App (Flutter)  |  Desktop     │
 │                        App (Flutter, shared codebase)      │
 └───────────────────────┬────────────────────────────────────┘
                          │ REST/GraphQL + realtime (WS/SSE)
@@ -355,7 +355,7 @@ that used to live here):
    the actual product name, not just the repo/project name. Sub-product
    naming (e.g. the archive format, if it wants a name beyond `.gnx`)
    can still wait.
-6. **UI stack: Vue for web, Flutter for mobile and desktop.** Web ships
+6. **UI stack: Vue + TypeScript for web, Flutter for mobile and desktop.** Web ships
    first. Mobile and desktop share one Flutter codebase with adaptive layouts.
    Web and mobile are thin clients of the Go API; desktop is a thin client
    when connected remotely and may launch a local `genesisd` in v3 (see `07`),

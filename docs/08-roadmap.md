@@ -10,7 +10,7 @@
 
 ## 1. The Three Phases, Restated
 
-- **v1 — adapters-only engine + Vue web UI.** No native agent. Every
+- **v1 — adapters-only engine + Vue + TypeScript web UI.** No native agent. Every
   worker is a CLI/ACP subprocess or a human. Proves the org chart,
   task graph, governance layer, files+SQLite storage, and `.gnx` archive all
   work end to end. Linear graphs land in M3; M7 adds branching/parallel
@@ -89,7 +89,7 @@ OIDC provider secrets are deployment secret configuration, not `identity.db`.
 Self-host bootstrap creates the initial owner and org. Users may create more
 orgs; a user may join any org that invites them. Add a minimal usable web
 account/org shell in M1 (login, registration, invitations, org list/switch,
-create org); M4 adds the full Vue navigation/dashboard. Hosted public signup
+create org); M4 adds the full Vue + TypeScript navigation/dashboard. Hosted public signup
 and invitations remain disabled until a delivery provider is configured and
 abuse controls are verified; local development uses a test mailer, while
 self-host operators may use the explicit CLI invitation/recovery path in `04`.
